@@ -6,6 +6,11 @@
    Admin (mit dem bisherigen Admin-Passwort): legt Namen, Emojis, Preise und Anzahl der Geschenke für alle fest.
    Jede Person kann die Namen unter „Erweiterte Einstellungen“ nur für sich ändern.
    „Anmelden als“ (nur Admin): ein Tipp, und man sieht die App wie ein anderes Konto; Änderungen gehen an dieses Konto.
+   Schulden lassen sich in Teilen bezahlen (der Betrag wird von den ältesten Einträgen abgezogen).
+   Funktionen (in den Einstellungen ein- und ausschaltbar, je ein Reiter unten):
+   3. „Konsumieren“: Vorrat aus Gekauftem und Geliehenem, konsumieren, Tagesziele, die langsam sinken können.
+   4. „Zigaretten“: zählen mit Tagesziel, das langsam sinken kann, Woche, Serie, Kosten.
+   Zählerdaten je Konto in ge_track/<Konto>.
    Daten: ge/meta (Personen, Konten, Geschenke für alle) und ge_entries (jeder Eintrag ein eigenes Dokument).
    Beim ersten Start werden Personen und Konten aus dem bisherigen Stand (app/state) übernommen;
    app/state wird dabei nur gelesen und nie verändert. */
@@ -21,12 +26,14 @@
   const LKEY = 'finanzappox.lang';
   const LOCAL = 'ge.local'; // Ablage im Browser, wenn kein Online-Speicher da ist
   const OLD_LOCAL = 'finanzappox.v1'; // bisheriger Stand im Browser
-  const META = 'ge/meta', ENTRIES = 'ge_entries', OLD = 'app/state';
+  const META = 'ge/meta', ENTRIES = 'ge_entries', OLD = 'app/state', TRACK = 'ge_track';
   const VERSION = '0.5'; // wird unter dem Datum („V. 0.5“) und in den Einstellungen angezeigt
   // Neuigkeiten: jede erscheint einmal je Konto auf der Startseite
   const NEWS = [
     { id: 'neu-0.6', de: 'Die App ist neu aufgebaut. Unten gibt es zwei Punkte: Hier unter „Start“ tippst du auf eine Person und trägst Geschenke, Geld und offene Sachen ein. Unter „Ich schulde“ siehst du, was du anderen noch schuldest.', en: 'The app has been rebuilt. There are two items at the bottom: here under “Home” tap a person to add gifts, money and open things. “I owe” shows what you still owe others.' },
     { id: 'admin-0.7', de: 'Neu: Die Geschenke haben Emojis. Der Admin legt Namen, Emojis und Preise für alle fest. Unter Einstellungen › Erweiterte Einstellungen kannst du die Namen nur für dich ändern.', en: 'New: gifts have emojis. The admin sets names, emojis and prices for everyone. Under Settings › Advanced settings you can change the names just for yourself.' },
+    { id: 'teilzahlung', de: 'Neu: Schulden kannst du jetzt auch in Teilen bezahlen. Trag unter „Ich schulde“ einen Teilbetrag ein, dann steht dort nur noch der Rest.', en: 'New: you can now pay debts in parts. Enter a partial amount under “I owe” and only the rest remains.' },
+    { id: 'funktionen', de: 'Neu in den Einstellungen unter „Funktionen“: Konsumieren und Zigaretten zählen, jeweils mit Zielen, die langsam sinken können. Jede Funktion bekommt unten einen eigenen Reiter.', en: 'New in Settings under “Features”: Consume and Count cigarettes, each with goals that can slowly go down. Each feature gets its own tab at the bottom.' },
     { id: 'ver-label', de: 'Neu: Unter dem Datum steht jetzt ganz klein die Version.', en: 'New: the version is now shown in small print under the date.' },
     { id: 'view-as-0.8', admin: true, de: 'Neu für Admins: Ganz oben in den Einstellungen steht „Anmelden als“. Ein Tipp auf ein Konto, und du bist sofort dort angemeldet und bleibst Admin. Oben siehst du, als wer du die App gerade siehst; ein Tipp darauf bringt dich zurück.', en: 'New for admins: “Sign in as” is at the very top of Settings. Tap an account and you are signed in there right away, and you stay admin. The bar at the top shows whose app you are seeing; tap it to come back.' }
   ];
@@ -62,6 +69,16 @@
   };
   const priceStr = (cents) => new Intl.NumberFormat(LOC(), { minimumFractionDigits: 2, maximumFractionDigits: 2, useGrouping: false }).format((Number(cents) || 0) / 100);
   const dayStr = (ts) => new Intl.DateTimeFormat(LOC(), { day: 'numeric', month: 'short' }).format(new Date(ts || Date.now()));
+  // Tage als „JJJJ-MM-TT“ in Ortszeit (für Zähler und Ziele)
+  const pad2 = (n) => String(n).padStart(2, '0');
+  const dayKey = (ts) => { const d = new Date(ts); return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()); };
+  const keyDate = (k) => { const [y, m, d] = k.split('-').map(Number); return new Date(y, m - 1, d); };
+  const addDays = (k, n) => { const d = keyDate(k); d.setDate(d.getDate() + n); return dayKey(d.getTime()); };
+  const daysBetween = (a, b) => Math.round((keyDate(b) - keyDate(a)) / 86400000);
+  const lastDays = (n) => { const t = dayKey(Date.now()); return Array.from({ length: n }, (_, i) => addDays(t, i - n + 1)); };
+  const wdShort = (k) => new Intl.DateTimeFormat(LOC(), { weekday: 'short' }).format(keyDate(k)).replace('.', '').slice(0, 2);
+  const dateShort = (k) => new Intl.DateTimeFormat(LOC(), { weekday: 'short', day: 'numeric', month: 'short' }).format(keyDate(k));
+  const clampNum = (v, lo, hi, def) => { const n = Number(v); return v !== null && v !== '' && Number.isFinite(n) ? Math.max(lo, Math.min(hi, qn(n))) : def; };
 
   // Passwort-Prüfsumme wie in der bisherigen App (SHA-256 aus Salz und Passwort), damit alle Passwörter gültig bleiben
   async function hashPw(salt, pw) {
@@ -85,17 +102,23 @@
     check: '<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
     gift: '<svg viewBox="0 0 24 24"><rect x="3.5" y="8" width="17" height="4.2" rx="1.2"/><path d="M5.2 12.2V20h13.6v-7.8M12 8v12M12 8c-1.6 0-4.6-.6-4.6-2.6 0-1.4 1.6-1.9 2.8-1.1C11.4 5.1 12 8 12 8zm0 0c1.6 0 4.6-.6 4.6-2.6 0-1.4-1.6-1.9-2.8-1.1C12.6 5.1 12 8 12 8z"/></svg>',
     done: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8 12.3l2.8 2.8L16.2 9.6"/></svg>',
-    eye: '<svg viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>'
+    eye: '<svg viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>',
+    use: '<svg viewBox="0 0 24 24"><path d="M4.6 9.5h14.8l-1.1 9.2a2.2 2.2 0 0 1-2.2 1.9H7.9a2.2 2.2 0 0 1-2.2-1.9z"/><path d="M3.5 6.2h17v3.3h-17z"/><path d="M12 17.4v-5M9.8 14.4l2.2-2.2 2.2 2.2"/></svg>',
+    cig: '<svg viewBox="0 0 24 24"><rect x="2.5" y="13.5" width="16" height="4" rx="1.2"/><path d="M14 13.5v4M21 13.5v4"/><path d="M18.6 10.8c0-1.6 2-1.6 2-3.2s-1.4-2-1.4-3.3"/></svg>',
+    plus: '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>',
+    undo: '<svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>'
   };
 
   /* ---------- Zustand ---------- */
   let meta = null; // { people: {id: {name, photo, order}}, accounts: {id: {..., names: {giftId: eigener Name}}}, gifts: [{id, name, emoji, price}] }
-  let entries = new Map(); // offene Einträge (Käufe bleiben als Verlauf gespeichert)
+  let entries = new Map(); // Einträge (Käufe und bezahltes Geliehenes bleiben für den Vorrat gespeichert)
+  let tracks = {}; // Zähler je Konto: { smoke: {...}, use: {...} }
+  const trackSeen = {}, trackQ = {};
   let session = readSession();
   let ready = false, mode = 'local', failMsg = '';
   let db = null, metaRef = null, col = null, cloudUid = null, migrating = false;
   const drafts = {}; // Eingaben, die beim Neuzeichnen erhalten bleiben
-  const ui = { tab: 'start', person: null, sheet: null, qty: {}, anim: null, pwOpen: false, pwErr: '', pwOk: '', photoSure: false, loginPick: null, loginMode: 'login', loginErr: '', slow: false, page: 'main', adminOpen: false, adminErr: '', picker: null, pickGroup: 0 };
+  const ui = { tab: 'start', person: null, sheet: null, qty: {}, anim: null, pwOpen: false, pwErr: '', pwOk: '', photoSure: false, loginPick: null, loginMode: 'login', loginErr: '', slow: false, page: 'main', adminOpen: false, adminErr: '', picker: null, pickGroup: 0, useQty: {} };
 
   // Eigenes Konto der Anmeldung; im Admin-Modus kann man die App wie ein anderes Konto sehen („Anmelden als“, wie bisher)
   const realAccount = () => (session && meta && meta.accounts[session.accountId] ? Object.assign({ id: session.accountId }, meta.accounts[session.accountId]) : null);
@@ -142,7 +165,7 @@
     });
     (old && Array.isArray(old.accounts) ? old.accounts : []).forEach((a) => {
       if (!a || !a.id || !a.salt || !a.hash || !m.people[a.personId]) return;
-      m.accounts[a.id] = { user: String(a.user || ''), personId: a.personId, salt: a.salt, hash: a.hash, lang: a.lang === 'en' ? 'en' : 'de', clock: a.clock === '12' ? '12' : '24', lift: typeof a.dockLift === 'number' ? a.dockLift : LIFT_DEFAULT, seen: [], names: {} };
+      m.accounts[a.id] = { user: String(a.user || ''), personId: a.personId, salt: a.salt, hash: a.hash, lang: a.lang === 'en' ? 'en' : 'de', clock: a.clock === '12' ? '12' : '24', lift: typeof a.dockLift === 'number' ? a.dockLift : LIFT_DEFAULT, seen: [], names: {}, feat: { use: false, smoke: !!(a.feat && a.feat.zig) } };
     });
     m.gifts = defaultCatalog(items);
     return m;
@@ -156,7 +179,7 @@
       const a = obj(A[id]);
       if (!a.salt || !a.hash || !a.personId) return;
       const l = Number(a.lift);
-      m.accounts[id] = { user: String(a.user || ''), personId: String(a.personId), salt: String(a.salt), hash: String(a.hash), lang: a.lang === 'en' ? 'en' : 'de', clock: a.clock === '12' ? '12' : '24', lift: a.lift != null && Number.isFinite(l) ? Math.max(LIFT_MIN, Math.min(LIFT_MAX, Math.round(l))) : LIFT_DEFAULT, seen: Array.isArray(a.seen) ? a.seen.map(String) : [], names: {} };
+      m.accounts[id] = { user: String(a.user || ''), personId: String(a.personId), salt: String(a.salt), hash: String(a.hash), lang: a.lang === 'en' ? 'en' : 'de', clock: a.clock === '12' ? '12' : '24', lift: a.lift != null && Number.isFinite(l) ? Math.max(LIFT_MIN, Math.min(LIFT_MAX, Math.round(l))) : LIFT_DEFAULT, seen: Array.isArray(a.seen) ? a.seen.map(String) : [], names: {}, feat: { use: !!obj(a.feat).use, smoke: !!obj(a.feat).smoke } };
       const N = obj(a.names); // eigene Namen; leer heißt: Name vom Admin
       Object.keys(N).forEach((k) => { const v = String(N[k] == null ? '' : N[k]).slice(0, 24); if (v.trim()) m.accounts[id].names[k] = v; });
     });
@@ -176,17 +199,92 @@
   }
   function normEntry(id, b) {
     if (!b || typeof b !== 'object' || !['buy', 'loan', 'money', 'todo'].includes(b.kind) || !b.from || !b.to) return null;
-    return { id, kind: b.kind, from: String(b.from), to: String(b.to), gift: String(b.gift || ''), no: Number(b.no) || 0, name: String(b.name || ''), emoji: String(b.emoji || ''), price: Math.round(Number(b.price) || 0), qty: qn(Number(b.qty) || 0), amount: Math.max(0, Math.round(Number(b.amount) || 0)), text: String(b.text || ''), ts: Number(b.ts) || 0, by: String(b.by || '') };
+    return { id, kind: b.kind, from: String(b.from), to: String(b.to), gift: String(b.gift || ''), no: Number(b.no) || 0, name: String(b.name || ''), emoji: String(b.emoji || ''), price: Math.round(Number(b.price) || 0), qty: qn(Number(b.qty) || 0), amount: Math.max(0, Math.round(Number(b.amount) || 0)), text: String(b.text || ''), ts: Number(b.ts) || 0, by: String(b.by || ''), done: Number(b.done) || 0, orig: Math.max(0, Math.round(Number(b.orig) || 0)) };
   }
   const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
   const deepMerge = (a, b) => { const out = Object.assign({}, a); Object.keys(b).forEach((k) => { out[k] = isObj(b[k]) && isObj(out[k]) ? deepMerge(out[k], b[k]) : b[k]; }); return out; };
 
   // Was eine Person mir schuldet (Geliehenes und Geld) und was sie mir noch bringen soll (Liste)
   const all = () => [...entries.values()];
-  const owedItems = (debtor, creditor) => all().filter((e) => e.from === creditor && e.to === debtor && (e.kind === 'loan' || e.kind === 'money')).sort((a, b) => a.ts - b.ts);
-  const todosOf = (debtor, creditor) => all().filter((e) => e.from === creditor && e.to === debtor && e.kind === 'todo').sort((a, b) => a.ts - b.ts);
+  const owedItems = (debtor, creditor) => all().filter((e) => !e.done && e.from === creditor && e.to === debtor && (e.kind === 'loan' || e.kind === 'money')).sort((a, b) => a.ts - b.ts);
+  const todosOf = (debtor, creditor) => all().filter((e) => !e.done && e.from === creditor && e.to === debtor && e.kind === 'todo').sort((a, b) => a.ts - b.ts);
   const sumOf = (list) => list.reduce((s, e) => s + (e.kind === 'todo' ? 0 : e.amount), 0);
-  const iOwe = (me) => all().filter((e) => e.to === me && e.kind !== 'buy' && meta.people[e.from]);
+  const iOwe = (me) => all().filter((e) => !e.done && e.to === me && e.kind !== 'buy' && meta.people[e.from]);
+  /* ---------- Ziele, die langsam sinken (Zigaretten und Konsumieren) ---------- */
+  const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+  const normTaper = (t) => { const o = isObj(t) ? t : {}; return { on: !!o.on, step: clampNum(o.step, 0.5, 50, 1), every: Math.round(clampNum(o.every, 1, 60, 3)), min: clampNum(o.min, 0, 200, 0), from: DAY_RE.test(String(o.from || '')) ? String(o.from) : '' }; };
+  // Ziel an einem Tag: Startziel, alle `every` Tage um `step` weniger, nie unter `min`
+  function goalOn(cfg, day) {
+    if (!cfg || cfg.goal == null) return null;
+    const t = cfg.taper;
+    if (!t || !t.on || !t.from) return cfg.goal;
+    const n = Math.max(0, Math.floor(daysBetween(t.from, day) / t.every));
+    return Math.max(Math.min(t.min, cfg.goal), qn(cfg.goal - n * t.step));
+  }
+  // Nächste Stufe (Datum, neues Ziel) und wann das Endziel erreicht ist
+  function nextDrop(cfg, day) {
+    if (!cfg || cfg.goal == null || !cfg.taper.on || !cfg.taper.from) return null;
+    const floor = Math.min(cfg.taper.min, cfg.goal);
+    if (goalOn(cfg, day) <= floor) return null;
+    const n = Math.max(0, Math.floor(daysBetween(cfg.taper.from, day) / cfg.taper.every)) + 1;
+    const date = addDays(cfg.taper.from, n * cfg.taper.every);
+    const steps = Math.ceil(qn(cfg.goal - floor) / cfg.taper.step - 1e-9);
+    return { date, goal: goalOn(cfg, date), end: addDays(cfg.taper.from, steps * cfg.taper.every), floor };
+  }
+  function planText(cfg) {
+    const today = dayKey(Date.now()), g = goalOn(cfg, today), nd = nextDrop(cfg, today);
+    if (g == null) return '';
+    if (!cfg.taper.on) return T(`Ziel jeden Tag: ${fmtQty(g)}`, `Goal every day: ${fmtQty(g)}`);
+    if (!nd) return T(`Endziel erreicht: ${fmtQty(g)} pro Tag`, `Final goal reached: ${fmtQty(g)} per day`);
+    return T(`Heute ${fmtQty(g)} · ab ${dateShort(nd.date)}: ${fmtQty(nd.goal)} · Endziel ${fmtQty(nd.floor)} ab ${dateShort(nd.end)}`,
+      `Today ${fmtQty(g)} · from ${dateShort(nd.date)}: ${fmtQty(nd.goal)} · final goal ${fmtQty(nd.floor)} from ${dateShort(nd.end)}`);
+  }
+  // Zähler eines Kontos (Dokument ge_track/<Konto>)
+  function normTrack(d) {
+    const o = isObj(d) ? d : {}, S = isObj(o.smoke) ? o.smoke : {}, U = isObj(o.use) ? o.use : {};
+    const SD = isObj(S.days) ? S.days : {}, UD = isObj(U.days) ? U.days : {}, UG = isObj(U.goals) ? U.goals : {}, UA = isObj(U.add) ? U.add : {}, P = isObj(S.pack) ? S.pack : {};
+    const t = { smoke: { goal: clampNum(S.goal, 0, 200, 10), taper: normTaper(S.taper), pack: { price: Math.max(0, Math.round(Number(P.price) || 0)), size: Math.round(clampNum(P.size, 1, 100, 20)) }, days: {} }, use: { goals: {}, add: {}, days: {} } };
+    Object.keys(SD).forEach((k) => { if (DAY_RE.test(k) && Array.isArray(SD[k])) t.smoke.days[k] = SD[k].map(Number).filter((x) => x > 0).sort((a, b) => a - b); });
+    Object.keys(UD).forEach((k) => { if (DAY_RE.test(k) && Array.isArray(UD[k])) t.use.days[k] = UD[k].filter((x) => isObj(x) && x.g && Number(x.q) > 0).map((x) => ({ g: String(x.g), q: qn(Number(x.q)), t: Number(x.t) || 0 })); });
+    Object.keys(UG).forEach((g) => { const c = isObj(UG[g]) ? UG[g] : {}; t.use.goals[g] = { goal: c.goal == null ? null : clampNum(c.goal, 0, 99, null), taper: normTaper(c.taper) }; });
+    Object.keys(UA).forEach((g) => { const q = Number(UA[g]); if (Number.isFinite(q)) t.use.add[g] = qn(q); });
+    return t;
+  }
+  const trackOf = (aid) => tracks[aid] || normTrack(null);
+  const feat = () => { const a = account(); return (a && a.feat) || { use: false, smoke: false }; };
+  const useCfg = (u, g) => u.goals[g] || { goal: null, taper: normTaper(null) };
+  // Vorrat je Geschenk: gekauft oder geliehen (auch schon bezahlt) plus selbst eingetragen, minus konsumiert
+  function stockMap(pid, aid) {
+    const map = new Map(), add = (k, f, q) => { const o = map.get(k) || { acq: 0, used: 0 }; o[f] = qn(o[f] + q); map.set(k, o); };
+    all().forEach((e) => { if (e.to === pid && (e.kind === 'buy' || e.kind === 'loan') && e.gift && e.qty > 0) add(e.gift, 'acq', e.qty); });
+    const u = trackOf(aid).use;
+    Object.keys(u.add).forEach((g) => add(g, 'acq', u.add[g]));
+    Object.keys(u.days).forEach((k) => u.days[k].forEach((x) => add(x.g, 'used', x.q)));
+    return map;
+  }
+  const leftOf = (map, g) => { const v = map.get(g); return v ? Math.max(0, qn(v.acq - v.used)) : 0; };
+  // Name und Emoji eines Geschenks, auch wenn der Admin es inzwischen entfernt hat
+  function giftInfo(gid) {
+    const list = giftList(), i = list.findIndex((g) => g.id === gid);
+    if (i >= 0) return { label: giftLabel(list[i], i), emoji: list[i].emoji };
+    const e = all().find((x) => x.gift === gid);
+    return e ? entryGift(e) : { label: T('Geschenk', 'Gift'), emoji: GIFT_EMOJI };
+  }
+  const useKeys = (map) => { const keys = giftList().map((g) => g.id); map.forEach((v, k) => { if (!keys.includes(k) && qn(v.acq - v.used) > 0) keys.push(k); }); return keys; };
+  const useOn = (u, k, g) => qn((u.days[k] || []).filter((x) => !g || x.g === g).reduce((sum, x) => sum + x.q, 0));
+  const smokeOn = (sm, k) => (sm.days[k] || []).length;
+  const lastSmoke = (sm) => Object.keys(sm.days).reduce((m, k) => Math.max(m, sm.days[k].length ? sm.days[k][sm.days[k].length - 1] : 0), 0);
+  const timeOf = (ts) => new Intl.DateTimeFormat(LOC(), { hour: '2-digit', minute: '2-digit', hour12: clock12() }).format(new Date(ts));
+  function sinceText(ts) {
+    if (!ts) return T('Noch keine eingetragen', 'None logged yet');
+    const m = Math.floor((Date.now() - ts) / 60000);
+    if (m < 1) return T('Letzte gerade eben', 'Last one just now');
+    if (m < 60) return T(`Letzte vor ${m} Min.`, `Last one ${m} min ago`);
+    const h = Math.floor(m / 60);
+    if (h < 24) return T(`Letzte vor ${h} Std. ${m % 60} Min.`, `Last one ${h} h ${m % 60} min ago`);
+    const d = Math.floor(h / 24);
+    return T(`Letzte vor ${d} ${d === 1 ? 'Tag' : 'Tagen'}`, `Last one ${d} ${d === 1 ? 'day' : 'days'} ago`);
+  }
   const visibleNews = (acc) => (isViewing() || !acc ? [] : NEWS.filter((n) => !(acc.seen || []).includes(n.id) && (!n.admin || isAdmin())));
 
   /* ---------- Anmeldung ---------- */
@@ -216,13 +314,15 @@
 
   /* ---------- Speicher ---------- */
   function readOldLocal() { try { return JSON.parse(ls.get(OLD_LOCAL) || 'null'); } catch { return null; } }
-  function persistLocal() { if (mode === 'local') ls.set(LOCAL, JSON.stringify({ meta, entries: all() })); }
+  function persistLocal() { if (mode === 'local') ls.set(LOCAL, JSON.stringify({ meta, entries: all(), tracks })); }
   function startLocal() {
     mode = 'local';
     let saved = null;
     try { saved = JSON.parse(ls.get(LOCAL) || 'null'); } catch { saved = null; }
     meta = saved && saved.meta ? normalizeMeta(saved.meta) : metaFromOld(readOldLocal());
     entries = new Map(((saved && saved.entries) || []).map((e) => [e.id, normEntry(e.id, e)]).filter(([, e]) => e));
+    tracks = {};
+    Object.keys(isObj(saved && saved.tracks) ? saved.tracks : {}).forEach((aid) => { tracks[aid] = normTrack(saved.tracks[aid]); });
     ready = true;
     persistLocal();
     render();
@@ -265,6 +365,15 @@
       entries = new Map(snap.docs.filter((x) => x.exists).map((x) => [x.id, normEntry(x.id, x.data())]).filter(([, e]) => e));
       render();
     }, () => {});
+    db.collection(TRACK).onSnapshot((snap) => { // Zähler je Konto (Zigaretten, Konsumieren)
+      snap.docs.forEach((x) => {
+        if (!x.exists) return;
+        const q = trackQ[x.id];
+        tracks[x.id] = normTrack(q && q.pending ? deepMerge(x.data(), q.pending) : x.data());
+        trackSeen[x.id] = true;
+      });
+      render();
+    }, () => {});
   }
   const failSave = () => showToast(T('Das konnte gerade nicht gespeichert werden.', 'That could not be saved right now.'));
   // Immer nur ein Schreibvorgang je Dokument: Änderungen, die währenddessen kommen, werden gesammelt und danach in einem Rutsch geschrieben
@@ -290,6 +399,29 @@
     entries.set(e.id, e);
     if (mode === 'cloud') { const data = Object.assign({}, e); delete data.id; writeEntry(e.id, () => col.doc(e.id).set(data)); } else persistLocal();
     render();
+  }
+  // Zähler schreiben: wie bei ge/meta immer nur ein Schreibvorgang je Dokument
+  function patchTrack(aid, patch) {
+    tracks[aid] = normTrack(deepMerge(trackOf(aid), patch));
+    if (mode === 'cloud') {
+      const q = trackQ[aid] || (trackQ[aid] = { pending: null, busy: false });
+      q.pending = q.pending ? deepMerge(q.pending, patch) : patch;
+      if (!q.busy) flushTrack(aid);
+    } else persistLocal();
+    render();
+  }
+  async function flushTrack(aid) {
+    const q = trackQ[aid], ref = db.doc(TRACK + '/' + aid);
+    q.busy = true;
+    while (q.pending) {
+      const p = q.pending;
+      q.pending = null;
+      try {
+        if (trackSeen[aid]) await ref.update(p);
+        else { await ref.set(Object.assign({ acc: aid }, trackOf(aid))); trackSeen[aid] = true; }
+      } catch { failSave(); }
+    }
+    q.busy = false;
   }
   function dropEntry(id) {
     entries.delete(id);
@@ -359,12 +491,14 @@
   function appHtml() {
     const me = myPid();
     if (ui.person && (!meta.people[ui.person] || ui.person === me)) ui.person = null;
-    const page = ui.tab === 'owe' ? oweHtml(me) : ui.person ? personHtml(me, ui.person) : startHtml(me);
+    const f = feat();
+    if ((ui.tab === 'use' && !f.use) || (ui.tab === 'smoke' && !f.smoke)) ui.tab = 'start';
+    const page = ui.tab === 'owe' ? oweHtml(me) : ui.tab === 'use' ? useHtml(me) : ui.tab === 'smoke' ? smokeHtml(me) : ui.person ? personHtml(me, ui.person) : startHtml(me);
     const owe = iOwe(me).length, v = viewedAccount();
+    const tabs = [['start', ICON.people, T('Start', 'Home'), 0], ['owe', ICON.owe, T('Ich schulde', 'I owe'), owe], f.use && ['use', ICON.use, T('Konsumieren', 'Consume'), 0], f.smoke && ['smoke', ICON.cig, T('Zigaretten', 'Cigarettes'), 0]].filter(Boolean);
     return `${v ? `<button class="view-banner" data-key="vb" data-a="view-end">${ICON.eye}<span>${T('Admin-Ansicht', 'Admin view')}: <b>${esc(nameOf(v.personId))}</b></span><span class="vb-back">${T('Zurück', 'Back')}</span></button>` : ''}${page}
-    <nav class="tabbar" data-key="tabbar" aria-label="${T('Menü', 'Menu')}">
-      <button class="tab${ui.tab === 'start' ? ' on' : ''}" data-a="tab" data-k="start" aria-current="${ui.tab === 'start'}">${ICON.people}<span>${T('Start', 'Home')}</span></button>
-      <button class="tab${ui.tab === 'owe' ? ' on' : ''}" data-a="tab" data-k="owe" aria-current="${ui.tab === 'owe'}">${ICON.owe}<span>${T('Ich schulde', 'I owe')}</span>${owe ? `<i class="badge">${owe}</i>` : ''}</button>
+    <nav class="tabbar" data-key="tabbar" data-n="${tabs.length}" aria-label="${T('Menü', 'Menu')}">${tabs.map(([k, ico, label, badge]) => `
+      <button class="tab${ui.tab === k ? ' on' : ''}" data-key="t-${k}" data-a="tab" data-k="${k}" aria-current="${ui.tab === k}">${ico}<span>${label}</span>${badge ? `<i class="badge">${badge}</i>` : ''}</button>`).join('')}
     </nav>`;
   }
 
@@ -417,6 +551,7 @@
       <div class="card">
         <div class="total"><span>${esc(T(`${nameOf(pid)} schuldet dir insgesamt`, `${nameOf(pid)} owes you in total`))}</span><b class="${total > 0 ? 'owes' : ''}">${money(total)}</b></div>
         ${items.map((e) => lineHtml(e)).join('')}
+        ${total > 0 ? partHtml(pid, me, T('Teilbetrag bekommen (€)', 'Partial payment received (€)')) : ''}
         <div class="add"><input id="money-in" class="field" inputmode="decimal" enterkeyhint="done" placeholder="${T('Betrag in €', 'Amount in €')}" value="${esc(drafts['money-in'] || '')}" aria-label="${T('Betrag in Euro', 'Amount in euros')}"><button class="add-btn" data-a="add-money">${T('Bestätigen', 'Confirm')}</button></div>
       </div>
       <div class="sec">${T('Schuldet dir noch', 'Still owes you')}</div>
@@ -433,7 +568,7 @@
     }
     const eg = e.kind === 'loan' ? entryGift(e) : null;
     const label = eg ? `${fmtQty(e.qty)}× ${esc(eg.emoji)} ${esc(eg.label)}` : T('Geld', 'Money');
-    const sub = (e.kind === 'loan' ? (e.to === myPid() ? T('geliehen', 'borrowed') : T('geliehen', 'lent')) + ' · ' : '') + dayStr(e.ts);
+    const sub = (e.kind === 'loan' ? (e.to === myPid() ? T('geliehen', 'borrowed') : T('geliehen', 'lent')) + ' · ' : '') + dayStr(e.ts) + (e.orig > e.amount ? ' · ' + T(`${money(e.orig - e.amount)} bezahlt`, `${money(e.orig - e.amount)} paid`) : '');
     return `<div class="line" data-key="e-${esc(e.id)}"><div class="l-txt"><b>${label}</b><small>${sub}</small></div><span class="l-amt">${money(e.amount)}</span><button class="check" data-a="settle" data-k="${esc(e.id)}" aria-label="${T('Bezahlt, abhaken', 'Paid, tick off')}">${ICON.check}</button></div>`;
   }
 
@@ -452,22 +587,191 @@
       <div class="card owe-group" data-key="og-${esc(pid)}">
         <div class="og-head">${avatar(pid, 'md')}<b>${esc(nameOf(pid))}</b><span>${money(sumOf(list))}</span></div>
         ${list.map((e) => lineHtml(e)).join('')}
+        ${sumOf(list) > 0 ? partHtml(me, pid, T('Teilbetrag zahlen (€)', 'Pay part of it (€)')) : ''}
       </div>`;
       }).join('')}` : `
       <div class="empty-big">${ICON.done}<p>${T('Du schuldest gerade niemandem etwas.', 'You don’t owe anyone anything right now.')}</p></div>`}
     </section>`;
   }
 
+  // Teilbetrag: Feld und Knopf (Schuldner und Gläubiger können beide abziehen)
+  const partHtml = (dr, cr, ph) => `<div class="part"><input class="field" data-part="${esc(dr)}:${esc(cr)}" inputmode="decimal" enterkeyhint="done" placeholder="${esc(ph)}" value="${esc(drafts['part-' + dr + ':' + cr] || '')}" aria-label="${esc(ph)}"><button class="part-btn" data-a="pay-part" data-dr="${esc(dr)}" data-cr="${esc(cr)}">${T('Abziehen', 'Subtract')}</button></div>`;
+
+  /* ---------- Diagramme ---------- */
+  // Balken der letzten Tage mit Ziel-Strichen; heute hervorgehoben, über dem Ziel rot
+  function weekChart(vals, goals, keys, small, id) {
+    const W = 320, H = small ? 52 : 150, top = small ? 6 : 22, base = small ? 46 : 118, slot = W / keys.length, bw = small ? 22 : 26, today = dayKey(Date.now());
+    const max = Math.max(1, ...vals, ...goals.filter((g) => g != null)) * 1.08;
+    const y = (v) => base - (v / max) * (base - top);
+    let out = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(T('Letzte 7 Tage', 'Last 7 days'))}"><defs><linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" class="c1"/><stop offset="1" class="c2"/></linearGradient></defs>`;
+    keys.forEach((k, i) => {
+      const x = i * slot + (slot - bw) / 2, v = vals[i], g = goals[i], isT = k === today, h = v > 0 ? Math.max(4, base - y(v)) : 3;
+      if (g != null) out += `<line class="gl" x1="${(x - 7).toFixed(1)}" x2="${(x + bw + 7).toFixed(1)}" y1="${y(g).toFixed(1)}" y2="${y(g).toFixed(1)}"/>`; // Ziel hinter dem Balken
+      out += `<rect class="b${isT ? ' today' : ''}${g != null && v > g ? ' over' : ''}${v > 0 ? '' : ' zero'}" x="${x.toFixed(1)}" y="${(base - h).toFixed(1)}" width="${bw}" height="${h.toFixed(1)}" rx="${small ? 5 : 7}"${isT && !(g != null && v > g) ? ` style="fill:url(#${id})"` : ''}/>`;
+      if (!small) {
+        const inside = h >= 26;
+        if (v > 0) out += `<text class="v${inside ? ' in' : ''}" x="${(x + bw / 2).toFixed(1)}" y="${(inside ? base - h + 17 : base - h - 6).toFixed(1)}">${fmtQty(v)}</text>`;
+        out += `<text class="${isT ? 'today' : ''}" x="${(x + bw / 2).toFixed(1)}" y="${base + 22}">${esc(wdShort(k))}</text>`;
+      }
+    });
+    return out + '</svg>';
+  }
+  // Ring für den Tagesfortschritt
+  function ringHtml(p, status, center) {
+    const r = 84, c = 2 * Math.PI * r, f = Math.max(0, Math.min(1, p));
+    return `<div class="ring ${status}"><svg viewBox="0 0 200 200" aria-hidden="true"><defs><linearGradient id="rg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" class="s1"/><stop offset="1" class="s2"/></linearGradient></defs><circle class="ring-track" cx="100" cy="100" r="${r}"/><circle class="ring-bar" cx="100" cy="100" r="${r}" stroke="url(#rg)" stroke-dasharray="${c.toFixed(1)}" transform="rotate(-90 100 100)" style="stroke-dashoffset:${(c * (1 - f)).toFixed(1)};opacity:${f > 0 ? 1 : 0}"/></svg><div class="ring-c">${center}</div></div>`;
+  }
+  const featTop = (me, title, k, label) => `<div class="topbar"><h1>${title}</h1><div class="tb-r"><button class="icon-btn" data-a="open-feat" data-k="${k}" aria-label="${label}">${ICON.gear}</button><button class="me-btn" data-a="sheet-account" aria-label="${T('Einstellungen', 'Settings')}">${avatar(me, 'sm')}</button></div></div>`;
+
+  /* ---------- Reiter 3: Konsumieren ---------- */
+  function useHtml(me) {
+    const acc = account(), u = trackOf(acc.id).use, today = dayKey(Date.now()), map = stockMap(me, acc.id), keys = useKeys(map), d7 = lastDays(7);
+    const sumToday = useOn(u, today), totals = d7.map((k) => useOn(u, k));
+    const chips = keys.filter((g) => useOn(u, today, g) > 0).map((g) => { const i = giftInfo(g); return `<span class="u-chip">${esc(i.emoji)} ${fmtQty(useOn(u, today, g))}</span>`; }).join('');
+    const hist = [today, addDays(today, -1)].flatMap((k) => (u.days[k] || []).map((x) => Object.assign({ k }, x))).sort((a, b) => b.t - a.t).slice(0, 8);
+    const isActive = (g) => leftOf(map, g) > 0 || useCfg(u, g).goal != null || d7.some((k) => useOn(u, k, g) > 0);
+    const active = keys.filter(isActive), rest = keys.filter((g) => !isActive(g));
+    return `
+    <section class="page usep" data-key="use">
+      ${featTop(me, T('Konsumieren', 'Consume'), 'use', T('Ziele einstellen', 'Set goals'))}
+      <div class="u-sum">
+        <div class="u-sum-top"><div class="u-big"><b>${fmtQty(sumToday)}</b><small>${T('heute konsumiert', 'used today')}</small></div><div class="u-chips">${chips || `<span class="u-chip dim">${T('Noch nichts', 'Nothing yet')}</span>`}</div></div>
+        <div class="u-week">${weekChart(totals, totals.map(() => null), d7, false, 'cg-use')}</div>
+      </div>
+      ${active.length ? active.map((g) => useCardHtml(g, map, u, today, d7)).join('') : `
+      <div class="u-empty">${ICON.use}<p>${T('Noch nichts im Vorrat. Wenn dir jemand ein Geschenk verkauft oder leiht, erscheint es hier. Du kannst es auch selbst eintragen.', 'Nothing in stock yet. When someone sells or lends you a gift, it shows up here. You can also add it yourself.')}</p></div>`}
+      ${rest.length ? `
+      <div class="sec">${T('Nicht im Vorrat', 'Not in stock')}</div>
+      <div class="card u-rest">${rest.map((g) => { const i = giftInfo(g); return `<div class="line u-r" data-key="r-${esc(g)}"><span class="g-emo sm" aria-hidden="true">${esc(i.emoji)}</span><div class="l-txt"><b>${esc(i.label)}</b></div><button class="u-add" data-a="stock-add" data-g="${esc(g)}">+ ${T('Vorrat', 'Stock')}</button></div>`; }).join('')}</div>` : ''}
+      ${hist.length ? `
+      <div class="sec">${T('Zuletzt', 'Recent')}</div>
+      <div class="card">${hist.map((x) => { const i = giftInfo(x.g); return `<div class="line u-h" data-key="h-${x.k}-${x.t}"><span class="g-emo sm" aria-hidden="true">${esc(i.emoji)}</span><div class="l-txt"><b>${fmtQty(x.q)}× ${esc(i.label)}</b><small>${esc((x.k === today ? T('Heute', 'Today') : T('Gestern', 'Yesterday')) + ' · ' + timeOf(x.t))}</small></div><button class="u-x" data-a="use-del" data-k="${x.k}|${x.t}" aria-label="${T('Entfernen', 'Remove')}">×</button></div>`; }).join('')}</div>` : ''}
+    </section>`;
+  }
+  function useCardHtml(g, map, u, today, d7) {
+    const i = giftInfo(g), left = leftOf(map, g), cfg = useCfg(u, g), goal = goalOn(cfg, today), used = useOn(u, today, g), q = ui.useQty[g] || 1;
+    const status = goal == null ? '' : used > goal ? 'over' : used > 0 && used >= goal * 0.8 ? 'near' : 'good';
+    const pct = goal == null ? 0 : goal > 0 ? Math.min(100, (used / goal) * 100) : (used > 0 ? 100 : 0);
+    const nd = nextDrop(cfg, today);
+    return `
+      <div class="ucard${left <= 0 ? ' no-stock' : ''}" data-key="u-${esc(g)}" data-ug="${esc(g)}">
+        <div class="u-top"><span class="u-emo" aria-hidden="true">${esc(i.emoji)}</span><div class="u-txt"><b>${esc(i.label)}</b><small>${T('Vorrat', 'In stock')}: <span class="${left > 0 ? 'has' : ''}">${fmtQty(left)}</span></small></div><button class="u-add" data-a="stock-add" data-g="${esc(g)}">+ ${T('Vorrat', 'Stock')}</button></div>
+        ${goal != null ? `
+        <div class="u-goal"><div class="bar"><i class="${status}" style="width:${pct.toFixed(1)}%"></i></div>
+          <div class="u-gl"><span>${T('Heute', 'Today')} <b>${fmtQty(used)}</b> ${T('von', 'of')} ${fmtQty(goal)}</span><span>${nd ? esc(T(`ab ${dateShort(nd.date)}: ${fmtQty(nd.goal)}`, `from ${dateShort(nd.date)}: ${fmtQty(nd.goal)}`)) : ''}</span></div></div>` : `
+        <div class="u-none"><span>${T('Heute', 'Today')} <b>${fmtQty(used)}</b></span><button class="link-sm" data-a="open-feat" data-k="use">${T('Ziel setzen', 'Set goal')}</button></div>`}
+        <div class="u-act">
+          <div class="step"><button data-a="uqty" data-d="-1" aria-label="${T('Weniger', 'Less')}">−</button><input class="qty" data-uqty="${esc(g)}" inputmode="decimal" enterkeyhint="done" value="${fmtQty(q)}" aria-label="${T('Anzahl', 'Quantity')}"><button data-a="uqty" data-d="1" aria-label="${T('Mehr', 'More')}">+</button></div>
+          <button class="act use" data-a="consume" data-g="${esc(g)}"${left <= 0 ? ' disabled' : ''}>${T('Konsumieren', 'Consume')}</button>
+        </div>
+        ${d7.some((k) => useOn(u, k, g) > 0) ? `<div class="u-mini">${weekChart(d7.map((k) => useOn(u, k, g)), d7.map((k) => goalOn(cfg, k)), d7, true, 'cg-u-' + g.replace(/[^\w-]/g, ''))}</div>` : ''}
+      </div>`;
+  }
+
+  /* ---------- Reiter 4: Zigaretten ---------- */
+  function smokeStats(sm, today) {
+    const d7 = lastDays(7), prev = d7.map((k) => addDays(k, -7));
+    const sum7 = d7.reduce((a, k) => a + smokeOn(sm, k), 0), sumPrev = prev.reduce((a, k) => a + smokeOn(sm, k), 0);
+    const first = Object.keys(sm.days).filter((k) => sm.days[k].length).sort()[0];
+    const tracked = first ? Math.max(1, Math.min(7, daysBetween(first, today) + 1)) : 1;
+    let streak = 0;
+    if (first) for (let i = 1; i <= 400; i++) { const k = addDays(today, -i); if (k < first) break; if (smokeOn(sm, k) <= goalOn(sm, k)) streak++; else break; }
+    return { sum7, avg: sum7 / tracked, trend: sumPrev > 0 && first && daysBetween(first, today) >= 13 ? Math.round(((sum7 - sumPrev) / sumPrev) * 100) : null, streak };
+  }
+  function smokeHtml(me) {
+    const acc = account(), sm = trackOf(acc.id).smoke, today = dayKey(Date.now()), keys = lastDays(7);
+    const n = smokeOn(sm, today), goal = goalOn(sm, today), nd = nextDrop(sm, today), st = smokeStats(sm, today);
+    const status = n > goal ? 'over' : n > 0 && n >= goal * 0.8 ? 'near' : 'good';
+    const msg = n === 0 ? T('Heute noch keine. Stark!', 'None yet today. Great!') : n < goal ? T(`Noch ${fmtQty(goal - n)} bis zum Ziel`, `${fmtQty(goal - n)} left until your goal`) : n === goal ? T('Ziel erreicht. Jede weitere wäre zu viel.', 'Goal reached. Any more would be too many.') : T(`${fmtQty(n - goal)} über dem Ziel`, `${fmtQty(n - goal)} over your goal`);
+    const per = sm.pack.price / sm.pack.size, ev = sm.taper.every;
+    return `
+    <section class="page smoke" data-key="smoke">
+      ${featTop(me, T('Zigaretten', 'Cigarettes'), 'smoke', T('Ziel einstellen', 'Set goal'))}
+      <div class="s-hero">
+        ${ringHtml(goal > 0 ? n / goal : (n > 0 ? 1 : 0), status, `<b id="smoke-n">${n}</b><span>${T('von', 'of')} ${fmtQty(goal)} ${T('heute', 'today')}</span>`)}
+        <p class="s-msg ${status}">${esc(msg)}</p>
+        <button class="s-add" data-a="smoke-add">${ICON.plus}<span>${T('Zigarette', 'Cigarette')}</span></button>
+        <div class="s-sub"><span id="since-last">${esc(sinceText(lastSmoke(sm)))}</span>${n ? `<button class="s-undo" data-a="smoke-undo">${ICON.undo}<span>${T('Letzte zurück', 'Undo last')}</span></button>` : ''}</div>
+      </div>
+      <div class="sec">${T('Ziel', 'Goal')}</div>
+      <div class="card">
+        <div class="kv"><span>${T('Ziel heute', 'Goal today')}</span><b>${fmtQty(goal)}</b></div>${sm.taper.on ? `
+        <div class="kv"><span>${T('Senkt sich', 'Goes down')}</span><b>${esc(T(`alle ${ev} ${ev === 1 ? 'Tag' : 'Tage'} um ${fmtQty(sm.taper.step)}`, `by ${fmtQty(sm.taper.step)} every ${ev} ${ev === 1 ? 'day' : 'days'}`))}</b></div>
+        <div class="kv"><span>${T('Nächste Stufe', 'Next step')}</span><b>${nd ? esc(`${fmtQty(nd.goal)} · ${dateShort(nd.date)}`) : T('Endziel erreicht', 'Final goal reached')}</b></div>
+        <div class="kv"><span>${T('Endziel', 'Final goal')}</span><b>${fmtQty(Math.min(sm.taper.min, sm.goal))}${nd ? ' · ' + esc(dateShort(nd.end)) : ''}</b></div>` : `
+        <button class="row link inline" data-a="open-feat" data-k="smoke">${T('Ziel langsam senken', 'Lower the goal gradually')} ›</button>`}
+      </div>
+      <div class="sec">${T('Letzte 7 Tage', 'Last 7 days')}</div>
+      <div class="card chart">${weekChart(keys.map((k) => smokeOn(sm, k)), keys.map((k) => goalOn(sm, k)), keys, false, 'cg-smoke')}</div>
+      <div class="stats">
+        <div class="stat"><small>${T('Ø pro Tag', 'Avg per day')}</small><b>${fmtQty(Math.round(st.avg * 10) / 10)}</b>${st.trend != null ? `<span class="${st.trend <= 0 ? 'down' : 'up'}">${st.trend > 0 ? '+' : ''}${st.trend} % ${T('zur Vorwoche', 'vs last week')}</span>` : `<span>${T('letzte 7 Tage', 'last 7 days')}</span>`}</div>
+        <div class="stat"><small>${T('7 Tage', '7 days')}</small><b>${st.sum7}</b><span>${T('Zigaretten', 'cigarettes')}</span></div>
+        <div class="stat"><small>${T('Im Ziel', 'On goal')}</small><b>${st.streak}</b><span>${st.streak === 1 ? T('Tag in Folge', 'day in a row') : T('Tage in Folge', 'days in a row')}</span></div>
+        ${sm.pack.price ? `<div class="stat"><small>${T('Kosten 7 Tage', 'Cost 7 days')}</small><b>${money(Math.round(st.sum7 * per))}</b><span>${T('heute', 'today')} ${money(Math.round(n * per))}</span></div>` : `<button class="stat add" data-a="open-feat" data-k="smoke"><small>${T('Kosten', 'Cost')}</small><b>+</b><span>${T('Preis eintragen', 'Add price')}</span></button>`}
+      </div>
+    </section>`;
+  }
+
+  /* ---------- Einstellungen der Funktionen ---------- */
+  const stepHtml = (a, label, g) => `<div class="mini-step"><button data-a="${a}" data-d="-1"${g ? ` data-g="${esc(g)}"` : ''} aria-label="${T('Weniger', 'Less')}">−</button><b>${esc(label)}</b><button data-a="${a}" data-d="1"${g ? ` data-g="${esc(g)}"` : ''} aria-label="${T('Mehr', 'More')}">+</button></div>`;
+  const switchHtml = (a, on, g, label) => `<button class="switch${on ? ' on' : ''}" data-a="${a}"${g ? ` data-g="${esc(g)}"` : ''} role="switch" aria-checked="${!!on}"${label ? ` aria-label="${esc(label)}"` : ''}><i></i></button>`;
+  const daysLabel = (n) => n + ' ' + (n === 1 ? T('Tag', 'day') : T('Tage', 'days'));
+  function featHtml() {
+    const f = feat();
+    const row = (k, title, desc) => `
+        <div class="row feat"><span class="f-ico ${k}" aria-hidden="true">${k === 'use' ? ICON.use : ICON.cig}</span><span class="f-txt"><b>${title}</b><small>${desc}</small></span>${switchHtml('feat', f[k], '', title).replace('data-a="feat"', `data-a="feat" data-k="${k}"`)}</div>${f[k] ? `
+        <button class="row nav sub" data-a="open-feat" data-k="${k}"><span>${T('Ziel und Einstellungen', 'Goal and settings')}</span>${ICON.chev}</button>` : ''}`;
+    return `
+      <div class="sec">${T('Funktionen', 'Features')}</div>
+      <div class="group">${row('use', T('Konsumieren', 'Consume'), T('Was du von deinen Geschenken benutzt, mit Tageszielen.', 'What you use of your gifts, with daily goals.'))}${row('smoke', T('Zigaretten zählen', 'Count cigarettes'), T('Pro Tag mit einem Ziel, das langsam sinkt.', 'Per day, with a goal that slowly goes down.'))}
+      </div>
+      <p class="hint">${T('Jede Funktion bekommt unten einen eigenen Reiter. Beide aus: zwei Reiter wie bisher.', 'Each feature gets its own tab at the bottom. Both off: two tabs as before.')}</p>`;
+  }
+  function useSetHtml() {
+    const acc = account(), u = trackOf(acc.id).use, keys = useKeys(stockMap(myPid(), acc.id));
+    return `
+      <p class="hint top">${T('Das Ziel ist die Höchstmenge pro Tag. Ohne Ziel zählt die App nur mit.', 'The goal is the most per day. Without a goal the app just counts.')}</p>
+      ${keys.map((g) => { const i = giftInfo(g), cfg = useCfg(u, g), cur = goalOn(cfg, dayKey(Date.now())); return `
+      <div class="group" data-key="ug-${esc(g)}">
+        <div class="row"><span class="u-name"><span class="g-emo sm" aria-hidden="true">${esc(i.emoji)}</span><span>${esc(i.label)}</span></span>${stepHtml('use-goal', cur == null ? '—' : fmtQty(cur), g)}</div>${cfg.goal != null ? `
+        <div class="row"><span>${T('Langsam senken', 'Lower gradually')}</span>${switchHtml('use-taper', cfg.taper.on, g, T('Langsam senken', 'Lower gradually'))}</div>${cfg.taper.on ? `
+        <div class="row"><span>${T('um', 'by')}</span>${stepHtml('use-step', fmtQty(cfg.taper.step), g)}</div>
+        <div class="row"><span>${T('alle', 'every')}</span>${stepHtml('use-every', daysLabel(cfg.taper.every), g)}</div>
+        <div class="row"><span>${T('bis', 'down to')}</span>${stepHtml('use-min', fmtQty(Math.min(cfg.taper.min, cfg.goal)), g)}</div>` : ''}
+        <p class="plan">${esc(planText(cfg))}</p>` : ''}
+      </div>`; }).join('')}`;
+  }
+  function smokeSetHtml() {
+    const sm = trackOf(account().id).smoke, t = sm.taper;
+    return `
+      <div class="sec">${T('Tagesziel', 'Daily goal')}</div>
+      <div class="group"><div class="row"><span>${T('Zigaretten pro Tag', 'Cigarettes per day')}</span>${stepHtml('smoke-goal', fmtQty(goalOn(sm, dayKey(Date.now()))))}</div></div>
+      <div class="sec">${T('Langsam weniger', 'Gradually less')}</div>
+      <div class="group">
+        <div class="row"><span>${T('Ziel automatisch senken', 'Lower the goal automatically')}</span>${switchHtml('smoke-taper', t.on, '', T('Ziel automatisch senken', 'Lower the goal automatically'))}</div>${t.on ? `
+        <div class="row"><span>${T('um', 'by')}</span>${stepHtml('smoke-step', fmtQty(t.step))}</div>
+        <div class="row"><span>${T('alle', 'every')}</span>${stepHtml('smoke-every', daysLabel(t.every))}</div>
+        <div class="row"><span>${T('bis', 'down to')}</span>${stepHtml('smoke-min', fmtQty(Math.min(t.min, sm.goal)))}</div>
+        <p class="plan">${esc(planText(sm))}</p>` : ''}
+      </div>
+      <p class="hint">${t.on ? T('Änderungen gelten ab heute; das heutige Ziel ist der neue Startwert.', 'Changes apply from today; today’s goal is the new starting point.') : T('Dann sinkt das Ziel von selbst, zum Beispiel alle 3 Tage um 1 Zigarette.', 'The goal then goes down by itself, for example by 1 cigarette every 3 days.')}</p>
+      <div class="sec">${T('Kosten (freiwillig)', 'Cost (optional)')}</div>
+      <div class="group">
+        <label class="row"><span>${T('Preis pro Schachtel', 'Price per pack')}</span><span class="in-unit"><input class="row-in price" id="smoke-price" inputmode="decimal" enterkeyhint="done" placeholder="0,00" value="${sm.pack.price ? priceStr(sm.pack.price) : ''}" aria-label="${T('Preis pro Schachtel in Euro', 'Price per pack in euros')}"><span class="unit">€</span></span></label>
+        <div class="row"><span>${T('Stück pro Schachtel', 'Cigarettes per pack')}</span>${stepHtml('smoke-size', String(sm.pack.size))}</div>
+      </div>`;
+  }
+
   /* ---------- Einstellungen (Fenster von unten): Start, Erweitert, Admin ---------- */
   function settingsHtml() {
-    const page = ui.page === 'adv' || (ui.page === 'admin' && adminOn()) ? ui.page : 'main';
-    const title = page === 'adv' ? T('Erweiterte Einstellungen', 'Advanced settings') : page === 'admin' ? 'Admin' : T('Einstellungen', 'Settings');
+    const page = ['adv', 'use', 'smoke'].includes(ui.page) || (ui.page === 'admin' && adminOn()) ? ui.page : 'main';
+    const title = { adv: T('Erweiterte Einstellungen', 'Advanced settings'), admin: 'Admin', use: T('Konsumieren', 'Consume'), smoke: T('Zigaretten', 'Cigarettes') }[page] || T('Einstellungen', 'Settings');
     return `
     <div class="grab"></div>
     <div class="sh-head">${page === 'main' ? `<h2>${title}</h2>` : `<button class="sh-back" data-a="set-page" data-k="main">${ICON.back}<span>${T('Einstellungen', 'Settings')}</span></button>`}<button class="done" data-a="sheet-close">${T('Fertig', 'Done')}</button></div>
     <div class="sh-body" data-key="sh-${page}">
       ${page === 'main' ? '' : `<h2 class="sh-title">${title}</h2>`}
-      ${page === 'adv' ? advHtml() : page === 'admin' ? adminHtml() : mainSetHtml()}
+      ${page === 'adv' ? advHtml() : page === 'admin' ? adminHtml() : page === 'use' ? useSetHtml() : page === 'smoke' ? smokeSetHtml() : mainSetHtml()}
     </div>`;
   }
   // „Anmelden als“: alle Konten, das gerade gezeigte ist markiert; ein Tipp wechselt sofort (nur im Admin-Modus)
@@ -501,6 +805,7 @@
         <div class="row"><span>${T('Sprache', 'Language')}</span><div class="seg"><button class="${lang === 'de' ? 'on' : ''}" data-a="lang" data-k="de">Deutsch</button><button class="${lang === 'en' ? 'on' : ''}" data-a="lang" data-k="en">English</button></div></div>
         <div class="row"><span>${T('Uhr', 'Clock')}</span><div class="seg"><button class="${acc.clock === '12' ? 'on' : ''}" data-a="clock" data-k="12">12h</button><button class="${acc.clock !== '12' ? 'on' : ''}" data-a="clock" data-k="24">24h</button></div></div>
       </div>
+      ${featHtml()}
       <div class="group">
         <button class="row nav" data-a="set-page" data-k="adv"><span>${T('Erweiterte Einstellungen', 'Advanced settings')}</span>${ICON.chev}</button>
         ${adminOn() ? `<button class="row nav" data-a="set-page" data-k="admin"><span>${T('Admin-Bereich', 'Admin area')}</span>${ICON.chev}</button>` : ''}
@@ -697,10 +1002,40 @@
   }
   function settle(id) {
     const e = entries.get(id), me = myPid();
-    if (!e || (e.from !== me && e.to !== me)) return;
-    dropEntry(id);
+    if (!e || e.done || (e.from !== me && e.to !== me)) return;
+    if (e.kind === 'loan') putEntry(Object.assign({}, e, { done: Date.now() })); else dropEntry(id); // Geliehenes zählt weiter zum Vorrat
     showToast(e.kind === 'todo' ? T(`Abgehakt: ${e.text}`, `Ticked off: ${e.text}`) : T(`Abgehakt: ${money(e.amount)}`, `Ticked off: ${money(e.amount)}`), () => putEntry(e));
   }
+  // Teilbetrag: von den ältesten offenen Einträgen abziehen; was ganz bezahlt ist, wird abgehakt
+  function payPart(dr, cr) {
+    const me = myPid();
+    if (dr !== me && cr !== me) return;
+    const inp = Array.from(document.querySelectorAll('[data-part]')).find((x) => x.dataset.part === dr + ':' + cr);
+    const c = parseCents(inp ? inp.value : ''), list = owedItems(dr, cr), total = sumOf(list);
+    const bad = (msg) => { if (inp) { inp.classList.add('bad'); inp.focus(); setTimeout(() => inp.classList.remove('bad'), 600); } if (msg) showToast(msg); };
+    if (!(c > 0)) return bad();
+    if (c > total) return bad(T(`Das ist mehr als die Schuld (${money(total)}).`, `That is more than the debt (${money(total)}).`));
+    const before = list.map((e) => Object.assign({}, e)), now = Date.now();
+    let rest = c;
+    list.forEach((e) => {
+      if (rest <= 0) return;
+      if (rest >= e.amount) { rest -= e.amount; if (e.kind === 'loan') putEntry(Object.assign({}, e, { done: now, orig: e.orig || e.amount })); else dropEntry(e.id); }
+      else { putEntry(Object.assign({}, e, { amount: e.amount - rest, orig: e.orig || e.amount })); rest = 0; }
+    });
+    drafts['part-' + dr + ':' + cr] = '';
+    if (inp) inp.value = '';
+    const left = total - c, other = dr === me ? cr : dr;
+    showToast(dr === me ? T(`${money(c)} an ${nameOf(other)} bezahlt · noch ${money(left)}`, `Paid ${money(c)} to ${nameOf(other)} · ${money(left)} left`)
+      : T(`${money(c)} von ${nameOf(other)} bekommen · noch ${money(left)}`, `Got ${money(c)} from ${nameOf(other)} · ${money(left)} left`), () => before.forEach((e) => putEntry(e)));
+  }
+  // Zähler: Zigaretten und Konsumieren
+  const todayKey = () => dayKey(Date.now());
+  function setSmoke(fn) { const acc = account(); if (acc) patchTrack(acc.id, { smoke: fn(trackOf(acc.id).smoke, todayKey()) }); }
+  function setUse(g, fn) { const acc = account(); if (acc && g) patchTrack(acc.id, { use: { goals: { [g]: fn(useCfg(trackOf(acc.id).use, g), todayKey()) } } }); }
+  // Beim Ändern ist das heutige Ziel der neue Startwert (sonst spränge das Ziel wieder hoch)
+  const rebase = (cfg, k, taper) => ({ goal: goalOn(cfg, k), taper: Object.assign({ from: k }, taper) });
+  const dropSmoke = (aid, k, ts) => patchTrack(aid, { smoke: { days: { [k]: (trackOf(aid).smoke.days[k] || []).filter((x) => x !== ts) } } });
+  const dropUse = (aid, k, t) => patchTrack(aid, { use: { days: { [k]: (trackOf(aid).use.days[k] || []).filter((x) => x.t !== t) } } });
   function setLift(v) {
     const acc = account();
     if (!acc || !Number.isFinite(v)) { renderSheet(); return; }
@@ -766,7 +1101,83 @@
   let photoTimer = null;
   const actions = {
     reload: () => location.reload(),
-    tab: (el) => { const k = el.dataset.k === 'owe' ? 'owe' : 'start'; if (k === 'start' && ui.tab === 'start') ui.person = null; ui.tab = k; render(); scrollTop(); },
+    tab: (el) => { const k = ['owe', 'use', 'smoke'].includes(el.dataset.k) ? el.dataset.k : 'start'; if (k === 'start' && ui.tab === 'start') ui.person = null; ui.tab = k; render(); scrollTop(); },
+    'pay-part': (el) => payPart(el.dataset.dr, el.dataset.cr),
+    feat: (el) => {
+      const acc = account();
+      if (!acc) return;
+      const k = el.dataset.k === 'smoke' ? 'smoke' : 'use', on = !feat()[k], name = k === 'smoke' ? T('Zigaretten zählen', 'Counting cigarettes') : T('Konsumieren', 'Consume');
+      if (!on && ui.tab === k) ui.tab = 'start';
+      patchMeta({ accounts: { [acc.id]: { feat: { [k]: on } } } });
+      showToast(on ? T(`${name} ist an. Unten gibt es jetzt einen eigenen Reiter.`, `${name} is on. There is now a tab for it at the bottom.`) : T(`${name} ist aus.`, `${name} is off.`));
+    },
+    'open-feat': (el) => openSettings(el.dataset.k === 'smoke' ? 'smoke' : 'use'),
+    'smoke-add': () => {
+      const acc = account();
+      if (!acc) return;
+      const now = Date.now(), k = dayKey(now), sm = trackOf(acc.id).smoke, list = (sm.days[k] || []).concat([now]), g = goalOn(sm, k), n = list.length;
+      patchTrack(acc.id, { smoke: { days: { [k]: list } } });
+      const b = $('smoke-n');
+      if (b && b.animate) b.animate([{ transform: 'scale(1.2)' }, { transform: 'scale(1)' }], { duration: 340, easing: 'cubic-bezier(.32,.72,0,1)' });
+      showToast(n > g ? T(`Nr. ${n} heute · ${fmtQty(n - g)} über dem Ziel`, `No. ${n} today · ${fmtQty(n - g)} over your goal`) : T(`Nr. ${n} heute eingetragen`, `No. ${n} logged today`), () => dropSmoke(acc.id, k, now));
+    },
+    'smoke-undo': () => {
+      const acc = account();
+      if (!acc) return;
+      const k = todayKey(), list = trackOf(acc.id).smoke.days[k] || [];
+      if (!list.length) return;
+      const ts = list[list.length - 1];
+      dropSmoke(acc.id, k, ts);
+      showToast(T('Letzte Zigarette entfernt', 'Last cigarette removed'), () => patchTrack(acc.id, { smoke: { days: { [k]: (trackOf(acc.id).smoke.days[k] || []).concat([ts]).sort((a, b) => a - b) } } }));
+    },
+    'smoke-goal': (el) => setSmoke((sm, k) => ({ goal: Math.max(0, Math.min(200, goalOn(sm, k) + Number(el.dataset.d))), taper: { from: k } })),
+    'smoke-taper': () => setSmoke((sm, k) => (sm.taper.on ? { goal: goalOn(sm, k), taper: { on: false } } : { taper: { on: true, from: k } })),
+    'smoke-step': (el) => setSmoke((sm, k) => rebase(sm, k, { step: Math.max(1, Math.min(20, sm.taper.step + Number(el.dataset.d))) })),
+    'smoke-every': (el) => setSmoke((sm, k) => rebase(sm, k, { every: Math.max(1, Math.min(60, sm.taper.every + Number(el.dataset.d))) })),
+    'smoke-min': (el) => setSmoke((sm, k) => rebase(sm, k, { min: Math.max(0, Math.min(goalOn(sm, k), Math.min(sm.taper.min, sm.goal) + Number(el.dataset.d))) })),
+    'smoke-size': (el) => setSmoke((sm) => ({ pack: { size: Math.max(1, Math.min(100, sm.pack.size + Number(el.dataset.d))) } })),
+    'use-goal': (el) => setUse(el.dataset.g, (cfg, k) => {
+      const cur = goalOn(cfg, k), d = Number(el.dataset.d), v = cur == null ? (d > 0 ? 1 : null) : qn(cur + d * 0.5);
+      return { goal: v == null || v < 0 ? null : Math.min(99, v), taper: { from: k } };
+    }),
+    'use-taper': (el) => setUse(el.dataset.g, (cfg, k) => (cfg.taper.on ? { goal: goalOn(cfg, k), taper: { on: false } } : { taper: { on: true, from: k } })),
+    'use-step': (el) => setUse(el.dataset.g, (cfg, k) => rebase(cfg, k, { step: Math.max(0.5, Math.min(20, qn(cfg.taper.step + Number(el.dataset.d) * 0.5))) })),
+    'use-every': (el) => setUse(el.dataset.g, (cfg, k) => rebase(cfg, k, { every: Math.max(1, Math.min(60, cfg.taper.every + Number(el.dataset.d))) })),
+    'use-min': (el) => setUse(el.dataset.g, (cfg, k) => rebase(cfg, k, { min: Math.max(0, Math.min(goalOn(cfg, k), qn(Math.min(cfg.taper.min, cfg.goal) + Number(el.dataset.d) * 0.5))) })),
+    uqty: (el) => {
+      const card = el.closest('[data-ug]');
+      if (!card) return;
+      const g = card.dataset.ug, cur = ui.useQty[g] || 1, next = qn(cur + Number(el.dataset.d));
+      ui.useQty[g] = next >= 0.001 ? Math.min(99, next) : cur;
+      render();
+    },
+    consume: (el) => {
+      const acc = account(), me = myPid(), g = el.dataset.g;
+      if (!acc || !me || !g) return;
+      const q = ui.useQty[g] || 1, left = leftOf(stockMap(me, acc.id), g), i = giftInfo(g);
+      if (q > left + 1e-9) { showToast(T(`Dafür reicht der Vorrat nicht (${fmtQty(left)}).`, `Not enough in stock (${fmtQty(left)}).`)); return; }
+      const now = Date.now(), k = dayKey(now), list = (trackOf(acc.id).use.days[k] || []).concat([{ g, q, t: now }]);
+      ui.useQty[g] = 1;
+      patchTrack(acc.id, { use: { days: { [k]: list } } });
+      showToast(T(`${fmtQty(q)}× ${i.emoji} ${i.label} konsumiert`, `${fmtQty(q)}× ${i.emoji} ${i.label} used`), () => dropUse(acc.id, k, now));
+    },
+    'stock-add': (el) => {
+      const acc = account(), g = el.dataset.g;
+      if (!acc || !g) return;
+      const q = ui.useQty[g] || 1, cur = trackOf(acc.id).use.add[g] || 0, i = giftInfo(g);
+      ui.useQty[g] = 1;
+      patchTrack(acc.id, { use: { add: { [g]: qn(cur + q) } } });
+      showToast(T(`+${fmtQty(q)} ${i.emoji} ${i.label} im Vorrat`, `+${fmtQty(q)} ${i.emoji} ${i.label} in stock`), () => patchTrack(acc.id, { use: { add: { [g]: qn((trackOf(acc.id).use.add[g] || 0) - q) } } }));
+    },
+    'use-del': (el) => {
+      const acc = account(), [k, t] = String(el.dataset.k).split('|');
+      if (!acc) return;
+      const item = (trackOf(acc.id).use.days[k] || []).find((x) => x.t === Number(t));
+      if (!item) return;
+      dropUse(acc.id, k, item.t);
+      const i = giftInfo(item.g);
+      showToast(T(`Entfernt: ${fmtQty(item.q)}× ${i.label}`, `Removed: ${fmtQty(item.q)}× ${i.label}`), () => patchTrack(acc.id, { use: { days: { [k]: (trackOf(acc.id).use.days[k] || []).concat([item]).sort((a, b) => a.t - b.t) } } }));
+    },
     'open-person': (el) => { ui.person = el.dataset.k; ui.qty = {}; ui.anim = 'push'; render(); scrollTop(); },
     back: () => { ui.person = null; ui.anim = 'back'; render(); },
     'sheet-account': () => openSettings('main'),
@@ -865,6 +1276,8 @@
   document.addEventListener('input', (e) => {
     const t = e.target;
     if (t.id === 'money-in' || t.id === 'todo-in' || t.id === 'reg-name') drafts[t.id] = t.value;
+    if (t.dataset && t.dataset.part) drafts['part-' + t.dataset.part] = t.value;
+    if (t.dataset && t.dataset.uqty) { const n = parseQty(t.value); if (Number.isFinite(n)) ui.useQty[t.dataset.uqty] = n; }
     if (t.dataset && t.dataset.qty) { // Anzahl eintippen: Beträge auf den Knöpfen sofort anpassen
       const n = parseQty(t.value);
       if (!Number.isFinite(n)) return;
@@ -876,6 +1289,8 @@
     const t = e.target, me = myPid();
     if (!me) return;
     if (t.dataset && t.dataset.qty) { const n = parseQty(t.value); ui.qty[t.dataset.qty] = Number.isFinite(n) ? n : (ui.qty[t.dataset.qty] || 1); t.value = fmtQty(ui.qty[t.dataset.qty]); showAmounts(t); return; }
+    if (t.dataset && t.dataset.uqty) { const n = parseQty(t.value); ui.useQty[t.dataset.uqty] = Number.isFinite(n) ? n : (ui.useQty[t.dataset.uqty] || 1); t.value = fmtQty(ui.useQty[t.dataset.uqty]); return; }
+    if (t.id === 'smoke-price') { const c = t.value.trim() ? parseCents(t.value) : 0; if (Number.isFinite(c)) setSmoke(() => ({ pack: { price: c } })); else renderSheet(); return; }
     if (t.id === 'me-name') { const v = t.value.trim().slice(0, 24); if (v && v !== meta.people[me].name) patchMeta({ people: { [me]: { name: v } } }); else t.value = meta.people[me].name; return; }
     if (t.id === 'lift-px') { setLift(parseInt(t.value, 10)); return; }
     if (t.dataset && t.dataset.gname) { setGifts(giftList().map((g) => (g.id === t.dataset.gname ? Object.assign({}, g, { name: t.value.trim().slice(0, 24) }) : g))); renderSheet(); return; }
@@ -900,6 +1315,7 @@
     else if (id === 'reg-pass2') { e.preventDefault(); doRegister(); }
     else if (id === 'pw-new2') { e.preventDefault(); savePassword(); }
     else if (id === 'admin-pass') { e.preventDefault(); adminLogin(); }
+    else if (t.dataset && t.dataset.part) { e.preventDefault(); const [dr, cr] = t.dataset.part.split(':'); payPart(dr, cr); }
     else if (t.tagName === 'INPUT') t.blur();
   });
 
@@ -940,11 +1356,16 @@
   })();
 
   // Uhr auf der Startseite
+  let lastDayKey = dayKey(Date.now());
   setInterval(() => {
     const tEl = $('clock-time'), dEl = $('clock-date');
     const t = clockHtml(), d = dateStr();
     if (tEl && tEl.innerHTML !== t) tEl.innerHTML = t;
     if (dEl && dEl.textContent !== d) dEl.textContent = d;
+    const sl = $('since-last'), acc = ready && meta ? account() : null;
+    if (sl && acc) { const txt = sinceText(lastSmoke(trackOf(acc.id).smoke)); if (sl.textContent !== txt) sl.textContent = txt; }
+    const dk = dayKey(Date.now());
+    if (dk !== lastDayKey) { lastDayKey = dk; if (ready) render(); } // um Mitternacht: neuer Tag, neue Zähler
   }, 1000);
   setTimeout(() => { if (!ready) { ui.slow = true; render(); } }, 8000);
 
