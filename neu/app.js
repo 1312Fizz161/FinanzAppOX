@@ -1,10 +1,11 @@
-/* Juna & Matti – neu aufgebaut (Version 0.7)
+/* Juna & Matti – neu aufgebaut (Version 0.8)
    Unten zwei Punkte:
    1. „Start“: Uhrzeit, Datum und die anderen Personen. Auf der Seite einer Person stehen die Geschenke
       (Plus/Minus, Kaufen, Leihen), das Geld, das sie dir schuldet, und eine Liste zum Abhaken.
    2. „Ich schulde“: was du anderen noch schuldest (nur Geliehenes, Geld und offene Sachen, keine Käufe).
    Admin (mit dem bisherigen Admin-Passwort): legt Namen, Emojis, Preise und Anzahl der Geschenke für alle fest.
    Jede Person kann die Namen unter „Erweiterte Einstellungen“ nur für sich ändern.
+   „Anmelden als“ (nur Admin): ein Tipp, und man sieht die App wie ein anderes Konto; Änderungen gehen an dieses Konto.
    Daten: ge/meta (Personen, Konten, Geschenke für alle) und ge_entries (jeder Eintrag ein eigenes Dokument).
    Beim ersten Start werden Personen und Konten aus dem bisherigen Stand (app/state) übernommen;
    app/state wird dabei nur gelesen und nie verändert. */
@@ -21,11 +22,12 @@
   const LOCAL = 'ge.local'; // Ablage im Browser, wenn kein Online-Speicher da ist
   const OLD_LOCAL = 'finanzappox.v1'; // bisheriger Stand im Browser
   const META = 'ge/meta', ENTRIES = 'ge_entries', OLD = 'app/state';
-  const VERSION = '0.7';
+  const VERSION = '0.8';
   // Neuigkeiten: jede erscheint einmal je Konto auf der Startseite
   const NEWS = [
     { id: 'neu-0.6', de: 'Die App ist neu aufgebaut. Unten gibt es zwei Punkte: Hier unter „Start“ tippst du auf eine Person und trägst Geschenke, Geld und offene Sachen ein. Unter „Ich schulde“ siehst du, was du anderen noch schuldest.', en: 'The app has been rebuilt. There are two items at the bottom: here under “Home” tap a person to add gifts, money and open things. “I owe” shows what you still owe others.' },
-    { id: 'admin-0.7', de: 'Neu: Die Geschenke haben Emojis. Der Admin legt Namen, Emojis und Preise für alle fest. Unter Einstellungen › Erweiterte Einstellungen kannst du die Namen nur für dich ändern.', en: 'New: gifts have emojis. The admin sets names, emojis and prices for everyone. Under Settings › Advanced settings you can change the names just for yourself.' }
+    { id: 'admin-0.7', de: 'Neu: Die Geschenke haben Emojis. Der Admin legt Namen, Emojis und Preise für alle fest. Unter Einstellungen › Erweiterte Einstellungen kannst du die Namen nur für dich ändern.', en: 'New: gifts have emojis. The admin sets names, emojis and prices for everyone. Under Settings › Advanced settings you can change the names just for yourself.' },
+    { id: 'view-as-0.8', admin: true, de: 'Neu für Admins: Ganz oben in den Einstellungen steht „Anmelden als“. Ein Tipp auf ein Konto, und du bist sofort dort angemeldet und bleibst Admin. Oben siehst du, als wer du die App gerade siehst; ein Tipp darauf bringt dich zurück.', en: 'New for admins: “Sign in as” is at the very top of Settings. Tap an account and you are signed in there right away, and you stay admin. The bar at the top shows whose app you are seeing; tap it to come back.' }
   ];
   const ADMIN_HASH = '8a57b24a425eba4a232e88212eade47de5ab8e1510dae5e338b6417eb6e6572d'; // dasselbe Admin-Passwort wie bisher (Salz „fx1“)
   const GIFT_EMOJI = '🎁';
@@ -81,7 +83,8 @@
     chev: '<svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>',
     check: '<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
     gift: '<svg viewBox="0 0 24 24"><rect x="3.5" y="8" width="17" height="4.2" rx="1.2"/><path d="M5.2 12.2V20h13.6v-7.8M12 8v12M12 8c-1.6 0-4.6-.6-4.6-2.6 0-1.4 1.6-1.9 2.8-1.1C11.4 5.1 12 8 12 8zm0 0c1.6 0 4.6-.6 4.6-2.6 0-1.4-1.6-1.9-2.8-1.1C12.6 5.1 12 8 12 8z"/></svg>',
-    done: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8 12.3l2.8 2.8L16.2 9.6"/></svg>'
+    done: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8 12.3l2.8 2.8L16.2 9.6"/></svg>',
+    eye: '<svg viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>'
   };
 
   /* ---------- Zustand ---------- */
@@ -93,15 +96,20 @@
   const drafts = {}; // Eingaben, die beim Neuzeichnen erhalten bleiben
   const ui = { tab: 'start', person: null, sheet: null, qty: {}, anim: null, pwOpen: false, pwErr: '', pwOk: '', photoSure: false, loginPick: null, loginMode: 'login', loginErr: '', slow: false, page: 'main', adminOpen: false, adminErr: '', picker: null, pickGroup: 0 };
 
-  const account = () => (session && meta && meta.accounts[session.accountId] ? Object.assign({ id: session.accountId }, meta.accounts[session.accountId]) : null);
+  // Eigenes Konto der Anmeldung; im Admin-Modus kann man die App wie ein anderes Konto sehen („Anmelden als“, wie bisher)
+  const realAccount = () => (session && meta && meta.accounts[session.accountId] ? Object.assign({ id: session.accountId }, meta.accounts[session.accountId]) : null);
+  const viewedAccount = () => (session && session.admin && session.viewAs && session.viewAs !== session.accountId && meta && meta.accounts[session.viewAs] && realAccount() ? Object.assign({ id: session.viewAs }, meta.accounts[session.viewAs]) : null);
+  const account = () => viewedAccount() || realAccount();
   const myPid = () => { const a = account(); return a && meta.people[a.personId] ? a.personId : null; };
   const order = (id) => Number((meta.people[id] || {}).order) || 0;
   const peopleIds = () => Object.keys(meta.people).sort((a, b) => order(a) - order(b) || a.localeCompare(b));
   const nameOf = (pid) => { const p = meta && meta.people[pid]; return (p && String(p.name || '').trim()) || T('Person', 'Person'); };
   const personOf = (aid) => (meta.accounts[aid] || {}).personId;
-  const lift = () => { const a = account(); return a ? a.lift : LIFT_DEFAULT; };
+  const lift = () => { const a = realAccount(); return a ? a.lift : LIFT_DEFAULT; }; // Höhe der Leiste gehört zum Gerät des Admins, auch in der Admin-Ansicht
   const clock12 = () => { const a = account(); return !!(a && a.clock === '12'); };
-  const isAdmin = () => !!(session && session.admin && account());
+  const adminOn = () => !!(session && session.admin && realAccount()); // Admin-Modus an (auch während „Anmelden als“)
+  const isViewing = () => !!viewedAccount();
+  const isAdmin = () => adminOn() && !isViewing(); // Admin-Rechte wirken nur als man selbst (wie bisher)
   const giftList = () => meta.gifts;
   const myNames = () => { const a = account(); return (a && a.names) || {}; };
   // Name, wie ihn der Admin festgelegt hat (sonst „Geschenk N“), und wie die angemeldete Person ihn sieht (eigener Name zuerst)
@@ -178,6 +186,7 @@
   const todosOf = (debtor, creditor) => all().filter((e) => e.from === creditor && e.to === debtor && e.kind === 'todo').sort((a, b) => a.ts - b.ts);
   const sumOf = (list) => list.reduce((s, e) => s + (e.kind === 'todo' ? 0 : e.amount), 0);
   const iOwe = (me) => all().filter((e) => e.to === me && e.kind !== 'buy' && meta.people[e.from]);
+  const visibleNews = (acc) => (isViewing() || !acc ? [] : NEWS.filter((n) => !(acc.seen || []).includes(n.id) && (!n.admin || isAdmin())));
 
   /* ---------- Anmeldung ---------- */
   function readSession() {
@@ -350,8 +359,8 @@
     const me = myPid();
     if (ui.person && (!meta.people[ui.person] || ui.person === me)) ui.person = null;
     const page = ui.tab === 'owe' ? oweHtml(me) : ui.person ? personHtml(me, ui.person) : startHtml(me);
-    const owe = iOwe(me).length;
-    return `${page}
+    const owe = iOwe(me).length, v = viewedAccount();
+    return `${v ? `<button class="view-banner" data-key="vb" data-a="view-end">${ICON.eye}<span>${T('Admin-Ansicht', 'Admin view')}: <b>${esc(nameOf(v.personId))}</b></span><span class="vb-back">${T('Zurück', 'Back')}</span></button>` : ''}${page}
     <nav class="tabbar" data-key="tabbar" aria-label="${T('Menü', 'Menu')}">
       <button class="tab${ui.tab === 'start' ? ' on' : ''}" data-a="tab" data-k="start" aria-current="${ui.tab === 'start'}">${ICON.people}<span>${T('Start', 'Home')}</span></button>
       <button class="tab${ui.tab === 'owe' ? ' on' : ''}" data-a="tab" data-k="owe" aria-current="${ui.tab === 'owe'}">${ICON.owe}<span>${T('Ich schulde', 'I owe')}</span>${owe ? `<i class="badge">${owe}</i>` : ''}</button>
@@ -360,7 +369,7 @@
 
   function startHtml(me) {
     const acc = account(), others = peopleIds().filter((p) => p !== me);
-    const news = NEWS.filter((n) => !(acc.seen || []).includes(n.id));
+    const news = visibleNews(acc);
     return `
     <section class="page start" data-key="start">
       <div class="topbar"><span></span><button class="me-btn" data-a="sheet-account" aria-label="${T('Einstellungen', 'Settings')}">${avatar(me, 'sm')}</button></div>
@@ -450,7 +459,7 @@
 
   /* ---------- Einstellungen (Fenster von unten): Start, Erweitert, Admin ---------- */
   function settingsHtml() {
-    const page = ui.page === 'adv' || (ui.page === 'admin' && isAdmin()) ? ui.page : 'main';
+    const page = ui.page === 'adv' || (ui.page === 'admin' && adminOn()) ? ui.page : 'main';
     const title = page === 'adv' ? T('Erweiterte Einstellungen', 'Advanced settings') : page === 'admin' ? 'Admin' : T('Einstellungen', 'Settings');
     return `
     <div class="grab"></div>
@@ -460,9 +469,25 @@
       ${page === 'adv' ? advHtml() : page === 'admin' ? adminHtml() : mainSetHtml()}
     </div>`;
   }
-  function mainSetHtml() {
-    const me = myPid(), acc = account(), p = meta.people[me];
+  // „Anmelden als“: alle Konten, das gerade gezeigte ist markiert; ein Tipp wechselt sofort (nur im Admin-Modus)
+  function switcherHtml() {
+    const real = realAccount(), cur = account();
+    const accs = Object.keys(meta.accounts).filter((aid) => meta.people[personOf(aid)])
+      .sort((a, b) => (a === real.id ? -1 : b === real.id ? 1 : order(personOf(a)) - order(personOf(b))));
     return `
+      <div class="sec">${T('Anmelden als', 'Sign in as')}</div>
+      <div class="who-list">${accs.map((aid) => `<button class="who${cur.id === aid ? ' on' : ''}" data-key="w-${esc(aid)}" data-a="view-as" data-k="${esc(aid)}" aria-pressed="${cur.id === aid}">${avatar(personOf(aid), 'xs')}<span>${esc(nameOf(personOf(aid)))}</span></button>`).join('')}</div>`;
+  }
+  // Hinweis in der Admin-Ansicht mit dem Weg zurück
+  function viewNoteHtml() {
+    const v = viewedAccount(), real = realAccount();
+    return v ? `<div class="view-note"><span>${T('Du siehst die App als', 'You are seeing the app as')} <b>${esc(nameOf(v.personId))}</b> ${T('und bleibst Admin. Änderungen werden bei dieser Person gespeichert.', 'and stay admin. Changes are saved to this person.')}</span><button class="pill" data-a="view-end">${esc(T('Zurück zu', 'Back to') + ' ' + nameOf(real.personId))}</button></div>` : '';
+  }
+  function mainSetHtml() {
+    const me = myPid(), acc = account(), p = meta.people[me], v = viewedAccount();
+    return `
+      ${viewNoteHtml()}
+      ${adminOn() ? switcherHtml() : ''}
       <div class="profile">${avatar(me, 'xl')}
         <div class="pf-btns">
           <button class="pill" data-a="photo-pick">${p.photo ? T('Foto ändern', 'Change photo') : T('Foto wählen', 'Choose photo')}</button>
@@ -470,16 +495,16 @@
         </div>
       </div>
       <div class="group">
-        <div class="row"><span>${T('Angemeldet als', 'Logged in as')} <b>${esc(acc.user)}</b></span>${isAdmin() ? '<span class="tag">Admin</span>' : ''}</div>
+        <div class="row"><span>${T('Angemeldet als', 'Logged in as')} <b>${esc(acc.user)}</b></span>${v ? `<span class="tag">${T('Admin-Ansicht', 'Admin view')}</span>` : isAdmin() ? '<span class="tag">Admin</span>' : ''}</div>
         <label class="row"><span>${T('Name', 'Name')}</span><input id="me-name" class="row-in" maxlength="24" enterkeyhint="done" value="${esc(p.name)}"></label>
         <div class="row"><span>${T('Sprache', 'Language')}</span><div class="seg"><button class="${lang === 'de' ? 'on' : ''}" data-a="lang" data-k="de">Deutsch</button><button class="${lang === 'en' ? 'on' : ''}" data-a="lang" data-k="en">English</button></div></div>
         <div class="row"><span>${T('Uhr', 'Clock')}</span><div class="seg"><button class="${acc.clock === '12' ? 'on' : ''}" data-a="clock" data-k="12">12h</button><button class="${acc.clock !== '12' ? 'on' : ''}" data-a="clock" data-k="24">24h</button></div></div>
       </div>
       <div class="group">
         <button class="row nav" data-a="set-page" data-k="adv"><span>${T('Erweiterte Einstellungen', 'Advanced settings')}</span>${ICON.chev}</button>
-        ${isAdmin() ? `<button class="row nav" data-a="set-page" data-k="admin"><span>${T('Admin-Bereich', 'Admin area')}</span>${ICON.chev}</button>` : ''}
+        ${adminOn() ? `<button class="row nav" data-a="set-page" data-k="admin"><span>${T('Admin-Bereich', 'Admin area')}</span>${ICON.chev}</button>` : ''}
       </div>
-      <div class="group"><button class="row link danger" data-a="logout">${T('Abmelden', 'Log out')}</button></div>
+      <div class="group">${v ? `<button class="row link" data-a="view-end">${esc(T('Zurück zu', 'Back to') + ' ' + nameOf(realAccount().personId))}</button>` : `<button class="row link danger" data-a="logout">${T('Abmelden', 'Log out')}</button>`}</div>
       <p class="ver">Version ${VERSION}</p>`;
   }
   function advHtml() {
@@ -490,6 +515,7 @@
         <label class="row gift-edit" data-key="mn-${esc(g.id)}"><span class="g-emo sm" aria-hidden="true">${esc(g.emoji)}</span><input class="row-in name" data-myname="${esc(g.id)}" maxlength="24" enterkeyhint="done" placeholder="${esc(giftBase(g, i))}" value="${esc(names[g.id] || '')}" aria-label="${esc(T('Eigener Name für', 'Own name for') + ' ' + giftBase(g, i))}"></label>`).join('')}
       </div>
       <p class="hint">${T('Nur du siehst diese Namen. Leer lassen = Name vom Admin.', 'Only you see these names. Leave empty to use the admin’s name.')}</p>
+      ${isViewing() ? '' : `
       <div class="sec">${T('Menü unten', 'Bottom menu')}</div>
       <div class="group"><div class="row"><span>${T('Höhe', 'Height')}</span><div class="mini-step"><button data-a="lift" data-d="-1" aria-label="${T('Tiefer', 'Lower')}">−</button><input id="lift-px" inputmode="numeric" enterkeyhint="done" value="${acc.lift}" aria-label="${T('Höhe in Pixeln', 'Height in pixels')}"><span>px</span><button data-a="lift" data-d="1" aria-label="${T('Höher', 'Higher')}">+</button></div></div></div>
       <div class="sec">${T('Konto', 'Account')}</div>
@@ -504,11 +530,11 @@
           <button class="btn" data-a="pw-save">${T('Passwort speichern', 'Save password')}</button>
         </div>` : ''}
         ${ui.pwOk ? `<p class="ok">${esc(ui.pwOk)}</p>` : ''}
-      </div>
+      </div>`}
       <div class="sec">Admin</div>
-      <div class="group">${isAdmin() ? `
+      <div class="group">${adminOn() ? `
         <button class="row nav" data-a="set-page" data-k="admin"><span>${T('Admin-Bereich öffnen', 'Open admin area')}</span>${ICON.chev}</button>
-        <button class="row link danger" data-a="admin-exit">${T('Admin verlassen', 'Leave admin mode')}</button>` : `
+        ${isViewing() ? `<button class="row link" data-a="view-end">${esc(T('Zurück zu', 'Back to') + ' ' + nameOf(realAccount().personId))}</button>` : `<button class="row link danger" data-a="admin-exit">${T('Admin verlassen', 'Leave admin mode')}</button>`}` : `
         <button class="row link" data-a="admin-toggle">${T('Admin werden', 'Become admin')}</button>
         ${ui.adminOpen ? `
         <div class="pw">
@@ -520,7 +546,15 @@
   }
   function adminHtml() {
     const list = giftList();
+    if (isViewing()) {
+      return `
+      ${viewNoteHtml()}
+      ${switcherHtml()}
+      <p class="hint">${T('Die Geschenke bearbeitest du, wenn du wieder bei dir bist.', 'You can edit the gifts once you are back in your own account.')}</p>`;
+    }
     return `
+      ${switcherHtml()}
+      <p class="hint">${T('Ein Tipp genügt: Du siehst die App wie diese Person und bleibst Admin.', 'One tap is enough: you see the app as this person and stay admin.')}</p>
       <div class="sec">${T('Geschenke für alle', 'Gifts for everyone')}</div>
       <div class="group"><div class="row"><span>${T('Anzahl', 'Number')}</span><div class="mini-step"><button data-a="gift-count" data-d="-1" aria-label="${T('Ein Geschenk weniger', 'One gift less')}">−</button><b>${list.length}</b><button data-a="gift-count" data-d="1" aria-label="${T('Ein Geschenk mehr', 'One more gift')}">+</button></div></div></div>
       <div class="group">${list.map((g, i) => `
@@ -590,6 +624,7 @@
     ui.anim = null;
     renderSheet();
     document.documentElement.style.setProperty('--lift', lift() + 'px');
+    document.body.classList.toggle('viewing', !!(ready && myPid() && isViewing()));
   }
   function renderSheet() {
     const el = $('sheet'), open = !!(ready && ui.sheet && myPid());
@@ -738,7 +773,29 @@
     'set-page': (el) => { ui.page = el.dataset.k; ui.picker = null; ui.adminOpen = false; ui.adminErr = ''; ui.pwOpen = false; ui.pwErr = ''; ui.pwOk = ''; renderSheet(); },
     'admin-toggle': () => { ui.adminOpen = !ui.adminOpen; ui.adminErr = ''; renderSheet(); if (ui.adminOpen) { const i = $('admin-pass'); if (i) i.focus(); } },
     'admin-submit': adminLogin,
-    'admin-exit': () => { if (session) { session.admin = false; saveSession(); } ui.page = 'main'; ui.picker = null; render(); showToast(T('Admin verlassen.', 'Left admin mode.')); },
+    'admin-exit': () => { if (session) { session.admin = false; session.viewAs = null; saveSession(); } ui.page = 'main'; ui.picker = null; syncLang(); render(); showToast(T('Admin verlassen.', 'Left admin mode.')); },
+    // „Anmelden als“: sofort als dieses Konto weiter, ohne Passwort (nur im Admin-Modus)
+    'view-as': (el) => {
+      if (!adminOn()) return;
+      const aid = el.dataset.k, real = realAccount();
+      if (aid === real.id) { actions['view-end'](); return; }
+      if (!meta.accounts[aid] || !meta.people[personOf(aid)]) return;
+      const same = session.viewAs === aid;
+      session.viewAs = aid;
+      saveSession();
+      ui.tab = 'start'; ui.person = null; ui.qty = {};
+      syncLang();
+      closeSheet();
+      if (!same) showToast(T(`Du siehst die App jetzt als ${nameOf(personOf(aid))}.`, `You now see the app as ${nameOf(personOf(aid))}.`));
+    },
+    'view-end': () => {
+      if (session && session.viewAs) { session.viewAs = null; saveSession(); }
+      ui.tab = 'start'; ui.person = null; ui.qty = {};
+      syncLang();
+      closeSheet();
+      const real = realAccount();
+      if (real) showToast(T(`Zurück bei ${nameOf(real.personId)}.`, `Back to ${nameOf(real.personId)}.`));
+    },
     'emoji-open': (el) => { ui.picker = ui.picker === el.dataset.k ? null : el.dataset.k; renderSheet(); },
     'emoji-group': (el) => { ui.pickGroup = Number(el.dataset.i) || 0; renderSheet(); },
     'emoji-pick': (el) => {
@@ -761,7 +818,7 @@
     'add-todo': addTodo,
     settle: (el) => settle(el.dataset.k),
     undo: () => { const f = toastUndo; hideToast(); if (f) f(); },
-    'news-ok': () => { const acc = account(); if (acc) patchMeta({ accounts: { [acc.id]: { seen: [...new Set([...(acc.seen || []), ...NEWS.map((n) => n.id)])] } } }); },
+    'news-ok': () => { const acc = account(), shown = visibleNews(acc).map((n) => n.id); if (acc && shown.length) patchMeta({ accounts: { [acc.id]: { seen: [...new Set([...(acc.seen || []), ...shown])] } } }); },
     'photo-pick': () => photoInput.click(),
     'photo-clear': () => {
       clearTimeout(photoTimer);

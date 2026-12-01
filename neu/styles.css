@@ -1,4 +1,4 @@
-/* Juna & Matti – neu aufgebaut (Version 0.7): dunkelgrau, zwei Punkte unten */
+/* Juna & Matti – neu aufgebaut (Version 0.8): dunkelgrau, zwei Punkte unten */
 :root {
   --bg: #1c1c1e;
   --bg-2: #242427;
@@ -23,6 +23,7 @@
   --lift: 25px; /* je Konto einstellbar unter „Menü unten“ */
   --bar-h: 62px;
   --bar-b: calc(var(--safe-b) + 35px + var(--lift));
+  --vb: 0px; /* Platz für den Hinweis oben in der Admin-Ansicht */
   color-scheme: dark;
 }
 
@@ -45,7 +46,7 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 .page {
   position: absolute; inset: 0;
   overflow-y: auto; overflow-x: hidden; -webkit-overflow-scrolling: touch; overscroll-behavior: contain;
-  padding: calc(var(--safe-t) + 10px) max(16px, calc((100% - 560px) / 2)) calc(var(--bar-b) + var(--bar-h) + 28px);
+  padding: calc(var(--safe-t) + 10px + var(--vb)) max(16px, calc((100% - 560px) / 2)) calc(var(--bar-b) + var(--bar-h) + 28px);
 }
 .topbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; }
 .topbar h1 { margin: 0; font-size: 32px; font-weight: 700; letter-spacing: -0.02em; }
@@ -75,13 +76,14 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 .av.md { width: 36px; height: 36px; font-size: 16px; }
 .av.lg { width: 60px; height: 60px; font-size: 26px; }
 .av.xl { width: 92px; height: 92px; font-size: 40px; }
+.av.xs { width: 28px; height: 28px; font-size: 13px; }
 
 /* ---------- Seite einer Person ---------- */
 .page.person { padding-top: 0; }
 .ph {
   position: sticky; top: 0; z-index: 5;
   display: grid; grid-template-columns: 44px 1fr 44px; align-items: center; gap: 8px;
-  padding: calc(var(--safe-t) + 8px) 0 10px;
+  padding: calc(var(--safe-t) + 8px + var(--vb)) 0 10px;
   background: var(--bg); box-shadow: 0 0 0 100vmax var(--bg); clip-path: inset(0 -100vmax);
 }
 .ph-mid { display: flex; align-items: center; justify-content: center; gap: 10px; min-width: 0; }
@@ -231,6 +233,29 @@ button.g-emo.on { box-shadow: 0 0 0 2px var(--blue); }
 .pk-grid { display: grid; grid-template-columns: repeat(8, 1fr); gap: 2px; max-height: 236px; margin-top: 8px; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
 .pk-grid button { aspect-ratio: 1; border-radius: 10px; font-size: 24px; line-height: 1; }
 .pk-grid button:active, .pk-grid button.on { background: var(--fill-2); }
+
+/* ---------- Admin-Ansicht („Anmelden als“) ---------- */
+body.viewing { --vb: 40px; }
+.view-banner {
+  position: fixed; top: 0; left: 0; right: 0; z-index: 25;
+  height: calc(var(--safe-t) + 40px); padding: var(--safe-t) 16px 0;
+  display: flex; align-items: center; justify-content: center; gap: 8px;
+  background: linear-gradient(90deg, #5e5ce6, #0a84ff); color: #fff;
+  font-size: 14px; font-weight: 600; white-space: nowrap; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
+}
+.view-banner > span:first-of-type { overflow: hidden; text-overflow: ellipsis; }
+.view-banner svg { width: 18px; height: 18px; }
+.view-banner b { font-weight: 750; }
+.vb-back { flex: 0 0 auto; padding: 3px 10px; border-radius: 999px; background: rgba(255, 255, 255, 0.22); font-size: 13px; }
+.view-note { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; margin: 6px 0 4px; padding: 12px 14px; border-radius: 16px; background: linear-gradient(135deg, rgba(94, 92, 230, 0.25), rgba(10, 132, 255, 0.2)); border: 1px solid rgba(10, 132, 255, 0.3); font-size: 15px; line-height: 1.4; }
+.view-note .pill { background: var(--blue); color: #fff; }
+.who-list { display: flex; flex-wrap: wrap; gap: 8px; }
+.who { display: flex; align-items: center; gap: 8px; max-width: 100%; padding: 5px 14px 5px 5px; border-radius: 999px; background: var(--card); color: var(--muted); font-size: 15px; font-weight: 600; transition: background-color 0.15s, color 0.15s, transform 0.12s; }
+.who span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.who:active { transform: scale(0.95); }
+.who.on { background: rgba(10, 132, 255, 0.25); color: var(--text); box-shadow: inset 0 0 0 1px rgba(10, 132, 255, 0.6); }
+.sh-body > .sec:first-child { margin-top: 6px; }
+.who-list + .profile { padding-top: 20px; }
 
 /* ---------- Anmeldung ---------- */
 .login {
