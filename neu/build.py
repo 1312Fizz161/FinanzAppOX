@@ -19,11 +19,12 @@ metas = '\n'.join(t for t in re.findall(r'<meta\b[^>]*>', head)
 body = re.search(r'<body[^>]*>(.*?)<script src', page, re.S).group(1).strip()
 css = (here / 'styles.css').read_text()
 js = (here / 'app.js').read_text()
-assert '</script' not in js and '</style' not in css
+emojis = (here.parent / 'emojis.js').read_text()  # Emoji-Auswahl wie in der bisherigen App
+assert '</script' not in js + emojis and '</style' not in css
 
 out.write_text(
     f'<title>{h.escape(title, quote=False)}</title>\n'
     '<meta name="claude:viewport-fit-sides" content="cover">\n'
-    f'{metas}\n<style>\n{css}</style>\n{body}\n<script>\n{js}</script>\n'
+    f'{metas}\n<style>\n{css}</style>\n{body}\n<script>\n{emojis}</script>\n<script>\n{js}</script>\n'
 )
 print(f'{out}: {out.stat().st_size} Bytes')

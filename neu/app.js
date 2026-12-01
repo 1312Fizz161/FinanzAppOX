@@ -1,9 +1,11 @@
-/* Juna & Matti – neu aufgebaut (Version 0.6)
+/* Juna & Matti – neu aufgebaut (Version 0.7)
    Unten zwei Punkte:
    1. „Start“: Uhrzeit, Datum und die anderen Personen. Auf der Seite einer Person stehen die Geschenke
       (Plus/Minus, Kaufen, Leihen), das Geld, das sie dir schuldet, und eine Liste zum Abhaken.
    2. „Ich schulde“: was du anderen noch schuldest (nur Geliehenes, Geld und offene Sachen, keine Käufe).
-   Daten: ge/meta (Personen, Konten, Geschenke je Person) und ge_entries (jeder Eintrag ein eigenes Dokument).
+   Admin (mit dem bisherigen Admin-Passwort): legt Namen, Emojis, Preise und Anzahl der Geschenke für alle fest.
+   Jede Person kann die Namen unter „Erweiterte Einstellungen“ nur für sich ändern.
+   Daten: ge/meta (Personen, Konten, Geschenke für alle) und ge_entries (jeder Eintrag ein eigenes Dokument).
    Beim ersten Start werden Personen und Konten aus dem bisherigen Stand (app/state) übernommen;
    app/state wird dabei nur gelesen und nie verändert. */
 (() => {
@@ -19,8 +21,18 @@
   const LOCAL = 'ge.local'; // Ablage im Browser, wenn kein Online-Speicher da ist
   const OLD_LOCAL = 'finanzappox.v1'; // bisheriger Stand im Browser
   const META = 'ge/meta', ENTRIES = 'ge_entries', OLD = 'app/state';
-  const VERSION = '0.6';
-  const NEWS_ID = 'neu-0.6';
+  const VERSION = '0.7';
+  // Neuigkeiten: jede erscheint einmal je Konto auf der Startseite
+  const NEWS = [
+    { id: 'neu-0.6', de: 'Die App ist neu aufgebaut. Unten gibt es zwei Punkte: Hier unter „Start“ tippst du auf eine Person und trägst Geschenke, Geld und offene Sachen ein. Unter „Ich schulde“ siehst du, was du anderen noch schuldest.', en: 'The app has been rebuilt. There are two items at the bottom: here under “Home” tap a person to add gifts, money and open things. “I owe” shows what you still owe others.' },
+    { id: 'admin-0.7', de: 'Neu: Die Geschenke haben Emojis. Der Admin legt Namen, Emojis und Preise für alle fest. Unter Einstellungen › Erweiterte Einstellungen kannst du die Namen nur für dich ändern.', en: 'New: gifts have emojis. The admin sets names, emojis and prices for everyone. Under Settings › Advanced settings you can change the names just for yourself.' }
+  ];
+  const ADMIN_HASH = '8a57b24a425eba4a232e88212eade47de5ab8e1510dae5e338b6417eb6e6572d'; // dasselbe Admin-Passwort wie bisher (Salz „fx1“)
+  const GIFT_EMOJI = '🎁';
+  // Emoji-Auswahl: alle Emojis nach Gruppen (emojis.js wie bisher), sonst eine kleine Auswahl
+  const EMOJI_GROUPS = (Array.isArray(window.EMOJI_GROUPS) && window.EMOJI_GROUPS.length ? window.EMOJI_GROUPS
+    : [['🎁', 'Auswahl', '🎁 🎀 🎉 🎈 🧸 🍫 🍬 🍭 🍪 🍰 🧁 🍩 ☕ 🍵 🧃 🥤 🍕 🍔 🍟 🥨 🥐 🍞 🧀 🍎 🍓 🍒 🍉 💐 🌹 🌸 🍀 ⭐ 💎 👕 👟 🎮 📚 🎧 📱 💡 🕯️']])
+    .map(([icon, label, list]) => ({ icon: String(icon), label: String(label), list: String(list).split(' ').filter(Boolean) }));
   const LIFT_DEFAULT = 25, LIFT_MIN = -60, LIFT_MAX = 240;
   const DEFAULT_PRICES = [1500, 500, 300];
 
@@ -73,13 +85,13 @@
   };
 
   /* ---------- Zustand ---------- */
-  let meta = null; // { people: {id: {name, photo, order}}, accounts: {id: {...}}, catalogs: {personId: [{id, name, price}]} }
+  let meta = null; // { people: {id: {name, photo, order}}, accounts: {id: {..., names: {giftId: eigener Name}}}, gifts: [{id, name, emoji, price}] }
   let entries = new Map(); // offene Einträge (Käufe bleiben als Verlauf gespeichert)
   let session = readSession();
   let ready = false, mode = 'local', failMsg = '';
   let db = null, metaRef = null, col = null, cloudUid = null, migrating = false;
   const drafts = {}; // Eingaben, die beim Neuzeichnen erhalten bleiben
-  const ui = { tab: 'start', person: null, sheet: null, qty: {}, anim: null, pwOpen: false, pwErr: '', pwOk: '', photoSure: false, loginPick: null, loginMode: 'login', loginErr: '', slow: false };
+  const ui = { tab: 'start', person: null, sheet: null, qty: {}, anim: null, pwOpen: false, pwErr: '', pwOk: '', photoSure: false, loginPick: null, loginMode: 'login', loginErr: '', slow: false, page: 'main', adminOpen: false, adminErr: '', picker: null, pickGroup: 0 };
 
   const account = () => (session && meta && meta.accounts[session.accountId] ? Object.assign({ id: session.accountId }, meta.accounts[session.accountId]) : null);
   const myPid = () => { const a = account(); return a && meta.people[a.personId] ? a.personId : null; };
@@ -89,22 +101,31 @@
   const personOf = (aid) => (meta.accounts[aid] || {}).personId;
   const lift = () => { const a = account(); return a ? a.lift : LIFT_DEFAULT; };
   const clock12 = () => { const a = account(); return !!(a && a.clock === '12'); };
-  const giftName = (g, i) => (String(g.name || '').trim() || T('Geschenk', 'Gift') + ' ' + (i + 1));
-  const entryName = (e) => (String(e.name || '').trim() || T('Geschenk', 'Gift') + ' ' + (e.no || 1));
+  const isAdmin = () => !!(session && session.admin && account());
+  const giftList = () => meta.gifts;
+  const myNames = () => { const a = account(); return (a && a.names) || {}; };
+  // Name, wie ihn der Admin festgelegt hat (sonst „Geschenk N“), und wie die angemeldete Person ihn sieht (eigener Name zuerst)
+  const giftBase = (g, i) => String(g.name || '').trim() || T('Geschenk', 'Gift') + ' ' + (i + 1);
+  const giftLabel = (g, i) => String(myNames()[g.id] || '').trim() || giftBase(g, i);
+  // Name und Emoji eines Eintrags: das Geschenk von heute, sonst was beim Eintragen galt
+  const entryGift = (e) => {
+    const list = giftList(), i = list.findIndex((g) => g.id === e.gift);
+    if (i >= 0) return { label: giftLabel(list[i], i), emoji: list[i].emoji };
+    return { label: String(e.name || '').trim() || T('Geschenk', 'Gift') + ' ' + (e.no || 1), emoji: e.emoji || GIFT_EMOJI };
+  };
 
   function defaultCatalog(items) {
     const list = Array.isArray(items) ? items : [];
     const n = Math.max(3, Math.min(list.length, 12));
     return Array.from({ length: n }, (_, i) => {
       const p = list[i] && Number(list[i].price);
-      return { id: 'g' + (i + 1), name: '', price: Number.isFinite(p) && p >= 0 ? Math.round(p * 100) : (DEFAULT_PRICES[i] || 1000) };
+      return { id: 'g' + (i + 1), name: '', emoji: GIFT_EMOJI, price: Number.isFinite(p) && p >= 0 ? Math.round(p * 100) : (DEFAULT_PRICES[i] || 1000) };
     });
   }
-  const catalog = (pid) => (meta.catalogs[pid] && meta.catalogs[pid].length ? meta.catalogs[pid] : defaultCatalog(meta.oldItems));
 
   // Übernahme aus dem bisherigen Stand: Personen (Name, Foto), Konten (Passwörter, Sprache, Uhr, Menü-Höhe) und Preise
   function metaFromOld(old) {
-    const m = { v: 1, people: {}, accounts: {}, catalogs: {}, oldItems: [], ts: Date.now() };
+    const m = { v: 2, people: {}, accounts: {}, gifts: [], oldItems: [], ts: Date.now() };
     const items = old && Array.isArray(old.items) ? old.items.map((it) => ({ price: Number(it && it.price) })) : [];
     m.oldItems = items;
     (old && Array.isArray(old.people) ? old.people : []).forEach((p, i) => {
@@ -112,31 +133,41 @@
     });
     (old && Array.isArray(old.accounts) ? old.accounts : []).forEach((a) => {
       if (!a || !a.id || !a.salt || !a.hash || !m.people[a.personId]) return;
-      m.accounts[a.id] = { user: String(a.user || ''), personId: a.personId, salt: a.salt, hash: a.hash, lang: a.lang === 'en' ? 'en' : 'de', clock: a.clock === '12' ? '12' : '24', lift: typeof a.dockLift === 'number' ? a.dockLift : LIFT_DEFAULT, seen: [] };
+      m.accounts[a.id] = { user: String(a.user || ''), personId: a.personId, salt: a.salt, hash: a.hash, lang: a.lang === 'en' ? 'en' : 'de', clock: a.clock === '12' ? '12' : '24', lift: typeof a.dockLift === 'number' ? a.dockLift : LIFT_DEFAULT, seen: [], names: {} };
     });
-    Object.keys(m.people).forEach((pid) => { m.catalogs[pid] = defaultCatalog(items); });
+    m.gifts = defaultCatalog(items);
     return m;
   }
   function normalizeMeta(d) {
     const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
-    const m = { v: 1, people: {}, accounts: {}, catalogs: {}, oldItems: Array.isArray(d && d.oldItems) ? d.oldItems : [], ts: Number(d && d.ts) || 0 };
+    const m = { v: 2, people: {}, accounts: {}, gifts: [], catalogs: {}, oldItems: Array.isArray(d && d.oldItems) ? d.oldItems : [], ts: Number(d && d.ts) || 0 };
     const P = obj(d && d.people), A = obj(d && d.accounts), C = obj(d && d.catalogs);
     Object.keys(P).forEach((id) => { const p = obj(P[id]); m.people[id] = { name: String(p.name || ''), photo: typeof p.photo === 'string' ? p.photo : '', order: Number(p.order) || 0 }; });
     Object.keys(A).forEach((id) => {
       const a = obj(A[id]);
       if (!a.salt || !a.hash || !a.personId) return;
       const l = Number(a.lift);
-      m.accounts[id] = { user: String(a.user || ''), personId: String(a.personId), salt: String(a.salt), hash: String(a.hash), lang: a.lang === 'en' ? 'en' : 'de', clock: a.clock === '12' ? '12' : '24', lift: a.lift != null && Number.isFinite(l) ? Math.max(LIFT_MIN, Math.min(LIFT_MAX, Math.round(l))) : LIFT_DEFAULT, seen: Array.isArray(a.seen) ? a.seen.map(String) : [] };
+      m.accounts[id] = { user: String(a.user || ''), personId: String(a.personId), salt: String(a.salt), hash: String(a.hash), lang: a.lang === 'en' ? 'en' : 'de', clock: a.clock === '12' ? '12' : '24', lift: a.lift != null && Number.isFinite(l) ? Math.max(LIFT_MIN, Math.min(LIFT_MAX, Math.round(l))) : LIFT_DEFAULT, seen: Array.isArray(a.seen) ? a.seen.map(String) : [], names: {} };
+      const N = obj(a.names); // eigene Namen; leer heißt: Name vom Admin
+      Object.keys(N).forEach((k) => { const v = String(N[k] == null ? '' : N[k]).slice(0, 24); if (v.trim()) m.accounts[id].names[k] = v; });
     });
     Object.keys(C).forEach((pid) => {
       if (!Array.isArray(C[pid])) return;
       m.catalogs[pid] = C[pid].filter((g) => g && g.id).slice(0, 20).map((g) => ({ id: String(g.id), name: String(g.name || '').slice(0, 24), price: Math.max(0, Math.round(Number(g.price) || 0)) }));
     });
+    // Geschenke für alle (legt der Admin fest). Stand 0.6 hatte sie je Person: dann gelten die der ersten Person
+    let src = Array.isArray(d && d.gifts) ? d.gifts : null;
+    if (!src) {
+      const first = Object.keys(m.people).sort((a, b) => m.people[a].order - m.people[b].order).find((pid) => m.catalogs[pid] && m.catalogs[pid].length);
+      src = first ? m.catalogs[first] : defaultCatalog(m.oldItems);
+    }
+    m.gifts = src.filter((g) => g && g.id).slice(0, 20).map((g) => ({ id: String(g.id), name: String(g.name || '').slice(0, 24), emoji: typeof g.emoji === 'string' && g.emoji.trim() ? g.emoji.trim().slice(0, 16) : GIFT_EMOJI, price: Math.max(0, Math.round(Number(g.price) || 0)) }));
+    if (!m.gifts.length) m.gifts = defaultCatalog(m.oldItems);
     return m;
   }
   function normEntry(id, b) {
     if (!b || typeof b !== 'object' || !['buy', 'loan', 'money', 'todo'].includes(b.kind) || !b.from || !b.to) return null;
-    return { id, kind: b.kind, from: String(b.from), to: String(b.to), gift: String(b.gift || ''), no: Number(b.no) || 0, name: String(b.name || ''), price: Math.round(Number(b.price) || 0), qty: qn(Number(b.qty) || 0), amount: Math.max(0, Math.round(Number(b.amount) || 0)), text: String(b.text || ''), ts: Number(b.ts) || 0, by: String(b.by || '') };
+    return { id, kind: b.kind, from: String(b.from), to: String(b.to), gift: String(b.gift || ''), no: Number(b.no) || 0, name: String(b.name || ''), emoji: String(b.emoji || ''), price: Math.round(Number(b.price) || 0), qty: qn(Number(b.qty) || 0), amount: Math.max(0, Math.round(Number(b.amount) || 0)), text: String(b.text || ''), ts: Number(b.ts) || 0, by: String(b.by || '') };
   }
   const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
   const deepMerge = (a, b) => { const out = Object.assign({}, a); Object.keys(b).forEach((k) => { out[k] = isObj(b[k]) && isObj(out[k]) ? deepMerge(out[k], b[k]) : b[k]; }); return out; };
@@ -329,13 +360,13 @@
 
   function startHtml(me) {
     const acc = account(), others = peopleIds().filter((p) => p !== me);
-    const news = !(acc.seen || []).includes(NEWS_ID);
+    const news = NEWS.filter((n) => !(acc.seen || []).includes(n.id));
     return `
     <section class="page start" data-key="start">
-      <div class="topbar"><span></span><button class="me-btn" data-a="sheet-account" aria-label="${T('Mein Konto', 'My account')}">${avatar(me, 'sm')}</button></div>
+      <div class="topbar"><span></span><button class="me-btn" data-a="sheet-account" aria-label="${T('Einstellungen', 'Settings')}">${avatar(me, 'sm')}</button></div>
       <div class="clock"><div class="time" id="clock-time">${clockHtml()}</div><div class="date" id="clock-date">${dateStr()}</div></div>
-      ${news ? `
-      <div class="news" data-key="news"><p>${T('Die App ist neu aufgebaut. Unten gibt es zwei Punkte: Hier unter „Start“ tippst du auf eine Person und trägst Geschenke, Geld und offene Sachen ein. Unter „Ich schulde“ siehst du, was du anderen noch schuldest.', 'The app has been rebuilt. There are two items at the bottom: here under “Home” tap a person to add gifts, money and open things. “I owe” shows what you still owe others.')}</p>
+      ${news.length ? `
+      <div class="news" data-key="news">${news.map((n) => `<p>${esc(T(n.de, n.en))}</p>`).join('')}
         <button class="pill" data-a="news-ok">${T('Verstanden', 'Got it')}</button></div>` : ''}
       <div class="people">${others.length ? others.map((pid) => {
         const owes = sumOf(owedItems(pid, me)), todos = todosOf(pid, me).length;
@@ -351,20 +382,20 @@
   }
 
   function personHtml(me, pid) {
-    const gifts = catalog(me), items = owedItems(pid, me), todos = todosOf(pid, me), total = sumOf(items);
+    const gifts = giftList(), items = owedItems(pid, me), todos = todosOf(pid, me), total = sumOf(items);
     return `
     <section class="page person" data-key="person:${esc(pid)}">
       <header class="ph">
         <button class="icon-btn" data-a="back" aria-label="${T('Zurück', 'Back')}">${ICON.back}</button>
         <div class="ph-mid">${avatar(pid, 'md')}<b>${esc(nameOf(pid))}</b></div>
-        <button class="icon-btn" data-a="sheet-gifts" aria-label="${T('Geschenke bearbeiten', 'Edit gifts')}">${ICON.gear}</button>
+        <button class="icon-btn" data-a="sheet-gifts" aria-label="${isAdmin() ? T('Geschenke bearbeiten', 'Edit gifts') : T('Meine Geschenknamen', 'My gift names')}">${ICON.gear}</button>
       </header>
       <div class="sec">${T('Geschenke', 'Gifts')}</div>
       <div class="card gifts">${gifts.map((g, i) => {
         const q = ui.qty[g.id] || 1, amt = money(amountOf(q, g.price));
         return `
         <div class="gift" data-key="g-${esc(g.id)}" data-g="${esc(g.id)}">
-          <div class="g-top"><span class="g-ico">${ICON.gift}</span><b>${esc(giftName(g, i))}</b><span class="g-price">${money(g.price)}</span></div>
+          <div class="g-top"><span class="g-emo" aria-hidden="true">${esc(g.emoji)}</span><b>${esc(giftLabel(g, i))}</b><span class="g-price">${money(g.price)}</span></div>
           <div class="g-act">
             <div class="step"><button data-a="qty" data-d="-1" aria-label="${T('Weniger', 'Less')}">−</button><input class="qty" data-qty="${esc(g.id)}" inputmode="decimal" enterkeyhint="done" value="${fmtQty(q)}" aria-label="${T('Anzahl', 'Quantity')}"><button data-a="qty" data-d="1" aria-label="${T('Mehr', 'More')}">+</button></div>
             <button class="act buy" data-a="buy">${T('Kaufen', 'Buy')}<small>${amt}</small></button>
@@ -390,7 +421,8 @@
     if (e.kind === 'todo') {
       return `<div class="line todo" data-key="e-${esc(e.id)}"><button class="tick" data-a="settle" data-k="${esc(e.id)}" aria-label="${T('Abhaken', 'Tick off')}"></button><div class="l-txt"><b>${esc(e.text)}</b><small>${dayStr(e.ts)}</small></div></div>`;
     }
-    const label = e.kind === 'loan' ? `${fmtQty(e.qty)}× ${esc(entryName(e))}` : T('Geld', 'Money');
+    const eg = e.kind === 'loan' ? entryGift(e) : null;
+    const label = eg ? `${fmtQty(e.qty)}× ${esc(eg.emoji)} ${esc(eg.label)}` : T('Geld', 'Money');
     const sub = (e.kind === 'loan' ? (e.to === myPid() ? T('geliehen', 'borrowed') : T('geliehen', 'lent')) + ' · ' : '') + dayStr(e.ts);
     return `<div class="line" data-key="e-${esc(e.id)}"><div class="l-txt"><b>${label}</b><small>${sub}</small></div><span class="l-amt">${money(e.amount)}</span><button class="check" data-a="settle" data-k="${esc(e.id)}" aria-label="${T('Bezahlt, abhaken', 'Paid, tick off')}">${ICON.check}</button></div>`;
   }
@@ -401,7 +433,7 @@
     const groups = peopleIds().filter((pid) => byFrom[pid]);
     return `
     <section class="page owe" data-key="owe">
-      <div class="topbar"><h1>${T('Ich schulde', 'I owe')}</h1><button class="me-btn" data-a="sheet-account" aria-label="${T('Mein Konto', 'My account')}">${avatar(me, 'sm')}</button></div>
+      <div class="topbar"><h1>${T('Ich schulde', 'I owe')}</h1><button class="me-btn" data-a="sheet-account" aria-label="${T('Einstellungen', 'Settings')}">${avatar(me, 'sm')}</button></div>
       ${groups.length ? `
       <div class="owe-total"><span>${T('Insgesamt', 'In total')}</span><b>${money(sumOf(mine))}</b></div>
       ${groups.map((pid) => {
@@ -416,13 +448,21 @@
     </section>`;
   }
 
-  /* ---------- Fenster (Mein Konto, Meine Geschenke) ---------- */
-  function accountSheetHtml() {
-    const me = myPid(), acc = account(), p = meta.people[me];
+  /* ---------- Einstellungen (Fenster von unten): Start, Erweitert, Admin ---------- */
+  function settingsHtml() {
+    const page = ui.page === 'adv' || (ui.page === 'admin' && isAdmin()) ? ui.page : 'main';
+    const title = page === 'adv' ? T('Erweiterte Einstellungen', 'Advanced settings') : page === 'admin' ? 'Admin' : T('Einstellungen', 'Settings');
     return `
     <div class="grab"></div>
-    <div class="sh-head"><h2>${T('Mein Konto', 'My account')}</h2><button class="done" data-a="sheet-close">${T('Fertig', 'Done')}</button></div>
-    <div class="sh-body" data-key="sh-account">
+    <div class="sh-head">${page === 'main' ? `<h2>${title}</h2>` : `<button class="sh-back" data-a="set-page" data-k="main">${ICON.back}<span>${T('Einstellungen', 'Settings')}</span></button>`}<button class="done" data-a="sheet-close">${T('Fertig', 'Done')}</button></div>
+    <div class="sh-body" data-key="sh-${page}">
+      ${page === 'main' ? '' : `<h2 class="sh-title">${title}</h2>`}
+      ${page === 'adv' ? advHtml() : page === 'admin' ? adminHtml() : mainSetHtml()}
+    </div>`;
+  }
+  function mainSetHtml() {
+    const me = myPid(), acc = account(), p = meta.people[me];
+    return `
       <div class="profile">${avatar(me, 'xl')}
         <div class="pf-btns">
           <button class="pill" data-a="photo-pick">${p.photo ? T('Foto ändern', 'Change photo') : T('Foto wählen', 'Choose photo')}</button>
@@ -430,11 +470,29 @@
         </div>
       </div>
       <div class="group">
+        <div class="row"><span>${T('Angemeldet als', 'Logged in as')} <b>${esc(acc.user)}</b></span>${isAdmin() ? '<span class="tag">Admin</span>' : ''}</div>
         <label class="row"><span>${T('Name', 'Name')}</span><input id="me-name" class="row-in" maxlength="24" enterkeyhint="done" value="${esc(p.name)}"></label>
         <div class="row"><span>${T('Sprache', 'Language')}</span><div class="seg"><button class="${lang === 'de' ? 'on' : ''}" data-a="lang" data-k="de">Deutsch</button><button class="${lang === 'en' ? 'on' : ''}" data-a="lang" data-k="en">English</button></div></div>
         <div class="row"><span>${T('Uhr', 'Clock')}</span><div class="seg"><button class="${acc.clock === '12' ? 'on' : ''}" data-a="clock" data-k="12">12h</button><button class="${acc.clock !== '12' ? 'on' : ''}" data-a="clock" data-k="24">24h</button></div></div>
-        <div class="row"><span>${T('Menü unten', 'Bottom menu')}</span><div class="mini-step"><button data-a="lift" data-d="-1" aria-label="${T('Tiefer', 'Lower')}">−</button><input id="lift-px" inputmode="numeric" enterkeyhint="done" value="${acc.lift}" aria-label="${T('Höhe in Pixeln', 'Height in pixels')}"><span>px</span><button data-a="lift" data-d="1" aria-label="${T('Höher', 'Higher')}">+</button></div></div>
       </div>
+      <div class="group">
+        <button class="row nav" data-a="set-page" data-k="adv"><span>${T('Erweiterte Einstellungen', 'Advanced settings')}</span>${ICON.chev}</button>
+        ${isAdmin() ? `<button class="row nav" data-a="set-page" data-k="admin"><span>${T('Admin-Bereich', 'Admin area')}</span>${ICON.chev}</button>` : ''}
+      </div>
+      <div class="group"><button class="row link danger" data-a="logout">${T('Abmelden', 'Log out')}</button></div>
+      <p class="ver">Version ${VERSION}</p>`;
+  }
+  function advHtml() {
+    const acc = account(), names = myNames();
+    return `
+      <div class="sec">${T('Meine Geschenknamen', 'My gift names')}</div>
+      <div class="group">${giftList().map((g, i) => `
+        <label class="row gift-edit" data-key="mn-${esc(g.id)}"><span class="g-emo sm" aria-hidden="true">${esc(g.emoji)}</span><input class="row-in name" data-myname="${esc(g.id)}" maxlength="24" enterkeyhint="done" placeholder="${esc(giftBase(g, i))}" value="${esc(names[g.id] || '')}" aria-label="${esc(T('Eigener Name für', 'Own name for') + ' ' + giftBase(g, i))}"></label>`).join('')}
+      </div>
+      <p class="hint">${T('Nur du siehst diese Namen. Leer lassen = Name vom Admin.', 'Only you see these names. Leave empty to use the admin’s name.')}</p>
+      <div class="sec">${T('Menü unten', 'Bottom menu')}</div>
+      <div class="group"><div class="row"><span>${T('Höhe', 'Height')}</span><div class="mini-step"><button data-a="lift" data-d="-1" aria-label="${T('Tiefer', 'Lower')}">−</button><input id="lift-px" inputmode="numeric" enterkeyhint="done" value="${acc.lift}" aria-label="${T('Höhe in Pixeln', 'Height in pixels')}"><span>px</span><button data-a="lift" data-d="1" aria-label="${T('Höher', 'Higher')}">+</button></div></div></div>
+      <div class="sec">${T('Konto', 'Account')}</div>
       <div class="group">
         <button class="row link" data-a="pw-toggle">${T('Passwort ändern', 'Change password')}</button>
         ${ui.pwOpen ? `
@@ -446,27 +504,42 @@
           <button class="btn" data-a="pw-save">${T('Passwort speichern', 'Save password')}</button>
         </div>` : ''}
         ${ui.pwOk ? `<p class="ok">${esc(ui.pwOk)}</p>` : ''}
-        <button class="row link danger" data-a="logout">${T('Abmelden', 'Log out')}</button>
       </div>
-      <p class="ver">${T('Angemeldet als', 'Logged in as')} ${esc(acc.user)} · Version ${VERSION}</p>
-    </div>`;
+      <div class="sec">Admin</div>
+      <div class="group">${isAdmin() ? `
+        <button class="row nav" data-a="set-page" data-k="admin"><span>${T('Admin-Bereich öffnen', 'Open admin area')}</span>${ICON.chev}</button>
+        <button class="row link danger" data-a="admin-exit">${T('Admin verlassen', 'Leave admin mode')}</button>` : `
+        <button class="row link" data-a="admin-toggle">${T('Admin werden', 'Become admin')}</button>
+        ${ui.adminOpen ? `
+        <div class="pw">
+          <input id="admin-pass" class="field" type="password" placeholder="${T('Admin-Passwort', 'Admin password')}" autocomplete="off" enterkeyhint="go">
+          ${ui.adminErr ? `<p class="err">${esc(ui.adminErr)}</p>` : ''}
+          <button class="btn" data-a="admin-submit">${T('Bestätigen', 'Confirm')}</button>
+        </div>` : ''}`}
+      </div>`;
   }
-  function giftsSheetHtml() {
-    const gifts = catalog(myPid());
+  function adminHtml() {
+    const list = giftList();
     return `
-    <div class="grab"></div>
-    <div class="sh-head"><h2>${T('Meine Geschenke', 'My gifts')}</h2><button class="done" data-a="sheet-close">${T('Fertig', 'Done')}</button></div>
-    <div class="sh-body" data-key="sh-gifts">
-      <div class="group"><div class="row"><span>${T('Anzahl', 'Number')}</span><div class="mini-step"><button data-a="gift-count" data-d="-1" aria-label="${T('Ein Geschenk weniger', 'One gift less')}">−</button><b>${gifts.length}</b><button data-a="gift-count" data-d="1" aria-label="${T('Ein Geschenk mehr', 'One more gift')}">+</button></div></div></div>
-      <div class="group">${gifts.map((g, i) => `
+      <div class="sec">${T('Geschenke für alle', 'Gifts for everyone')}</div>
+      <div class="group"><div class="row"><span>${T('Anzahl', 'Number')}</span><div class="mini-step"><button data-a="gift-count" data-d="-1" aria-label="${T('Ein Geschenk weniger', 'One gift less')}">−</button><b>${list.length}</b><button data-a="gift-count" data-d="1" aria-label="${T('Ein Geschenk mehr', 'One more gift')}">+</button></div></div></div>
+      <div class="group">${list.map((g, i) => `
         <div class="row gift-edit" data-key="ge-${esc(g.id)}" data-g="${esc(g.id)}">
-          <span class="g-no">${i + 1}</span>
-          <input class="row-in name" data-gname="${esc(g.id)}" maxlength="24" placeholder="${esc(T('Geschenk', 'Gift') + ' ' + (i + 1))}" value="${esc(g.name)}" aria-label="${T('Name', 'Name')} ${i + 1}">
+          <button class="g-emo pick-btn${ui.picker === g.id ? ' on' : ''}" data-a="emoji-open" data-k="${esc(g.id)}" aria-label="${T('Emoji wählen', 'Choose emoji')} ${i + 1}" aria-expanded="${ui.picker === g.id}">${esc(g.emoji)}</button>
+          <input class="row-in name" data-gname="${esc(g.id)}" maxlength="24" enterkeyhint="done" placeholder="${esc(T('Geschenk', 'Gift') + ' ' + (i + 1))}" value="${esc(g.name)}" aria-label="${T('Name', 'Name')} ${i + 1}">
           <input class="row-in price" data-gprice="${esc(g.id)}" inputmode="decimal" enterkeyhint="done" value="${priceStr(g.price)}" aria-label="${T('Preis', 'Price')} ${i + 1}"><span class="unit">€</span>
-        </div>`).join('')}
+        </div>${ui.picker === g.id ? pickerHtml(g) : ''}`).join('')}
       </div>
-      <p class="hint">${T('Die Geschenke gelten für alle Personen. Wer bei dir leiht, sieht diese Namen.', 'These gifts apply to everyone. People who borrow from you see these names.')}</p>
-    </div>`;
+      <p class="hint">${T('Namen, Emojis und Preise gelten für alle Personen. Jede Person kann die Namen unter „Erweiterte Einstellungen“ für sich ändern.', 'Names, emojis and prices apply to everyone. Each person can change the names for themselves under “Advanced settings”.')}</p>
+      <div class="group"><button class="row link danger" data-a="admin-exit">${T('Admin verlassen', 'Leave admin mode')}</button></div>`;
+  }
+  function pickerHtml(g) {
+    const gi = Math.min(ui.pickGroup, EMOJI_GROUPS.length - 1), grp = EMOJI_GROUPS[gi];
+    return `
+        <div class="picker" data-key="pk-${esc(g.id)}">
+          <div class="pk-tabs">${EMOJI_GROUPS.map((x, i) => `<button class="${i === gi ? 'on' : ''}" data-a="emoji-group" data-i="${i}" aria-label="${esc(x.label)}">${esc(x.icon)}</button>`).join('')}</div>
+          <div class="pk-grid" data-key="pkg-${gi}">${grp.list.map((e) => `<button class="${e === g.emoji ? 'on' : ''}" data-a="emoji-pick" data-e="${esc(e)}">${esc(e)}</button>`).join('')}</div>
+        </div>`;
   }
 
   /* ---------- Zeichnen ---------- */
@@ -520,7 +593,7 @@
   }
   function renderSheet() {
     const el = $('sheet'), open = !!(ready && ui.sheet && myPid());
-    if (open) patch(el, ui.sheet === 'gifts' ? giftsSheetHtml() : accountSheetHtml());
+    if (open) patch(el, settingsHtml());
     el.classList.toggle('open', open);
     $('sheet-bg').classList.toggle('open', open);
     el.setAttribute('aria-hidden', String(!open));
@@ -528,8 +601,14 @@
   }
   function closeSheet() {
     if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
-    ui.sheet = null; ui.photoSure = false;
+    ui.sheet = null; ui.photoSure = false; ui.picker = null; ui.adminOpen = false; ui.adminErr = '';
     render();
+  }
+  function openSettings(page) {
+    ui.sheet = 'settings'; ui.page = page; ui.pwOpen = false; ui.pwErr = ''; ui.pwOk = ''; ui.photoSure = false; ui.adminOpen = false; ui.adminErr = ''; ui.picker = null;
+    renderSheet();
+    const b = document.querySelector('#sheet .sh-body');
+    if (b) b.scrollTop = 0;
   }
   function scrollTop() { const p = document.querySelector('#root .page'); if (p) p.scrollTop = 0; }
 
@@ -551,13 +630,14 @@
   function record(el, kind) {
     const me = myPid(), pid = ui.person, row = el.closest('[data-g]');
     if (!me || !pid || !row) return;
-    const gifts = catalog(me), i = gifts.findIndex((g) => g.id === row.dataset.g);
+    const gifts = giftList(), i = gifts.findIndex((g) => g.id === row.dataset.g);
     if (i < 0) return;
     const g = gifts[i], q = ui.qty[g.id] || 1;
-    const e = { id: uid(), kind, from: me, to: pid, gift: g.id, no: i + 1, name: g.name, price: g.price, qty: q, amount: amountOf(q, g.price), text: '', ts: Date.now(), by: me };
+    // Name und Emoji vom Admin werden mitgespeichert, falls das Geschenk später entfernt wird
+    const e = { id: uid(), kind, from: me, to: pid, gift: g.id, no: i + 1, name: g.name, emoji: g.emoji, price: g.price, qty: q, amount: amountOf(q, g.price), text: '', ts: Date.now(), by: me };
     ui.qty[g.id] = 1;
     putEntry(e);
-    const what = `${fmtQty(q)}× ${giftName(g, i)} · ${money(e.amount)}`;
+    const what = `${fmtQty(q)}× ${g.emoji} ${giftLabel(g, i)} · ${money(e.amount)}`;
     showToast(kind === 'buy' ? T(`${nameOf(pid)} kauft ${what}`, `${nameOf(pid)} buys ${what}`) : T(`${nameOf(pid)} leiht ${what}`, `${nameOf(pid)} borrows ${what}`), () => dropEntry(e.id));
   }
   function addMoney() {
@@ -590,7 +670,24 @@
     if (!acc || !Number.isFinite(v)) { renderSheet(); return; }
     patchMeta({ accounts: { [acc.id]: { lift: Math.max(LIFT_MIN, Math.min(LIFT_MAX, Math.round(v))) } } });
   }
-  function setCatalog(list) { patchMeta({ catalogs: { [myPid()]: list.map((g) => ({ id: g.id, name: g.name, price: g.price })) } }); }
+  // Nur der Admin ändert die Geschenke für alle
+  function setGifts(list) { if (isAdmin()) patchMeta({ gifts: list.map((g) => ({ id: g.id, name: g.name, emoji: g.emoji, price: g.price })) }); }
+  async function adminLogin() {
+    const inp = $('admin-pass');
+    if (!session || !inp) return;
+    if ((await hashPw('fx1', inp.value)) !== ADMIN_HASH) {
+      ui.adminErr = T('Falsches Admin-Passwort.', 'Wrong admin password.');
+      renderSheet();
+      const again = $('admin-pass');
+      if (again) { again.value = ''; again.focus(); }
+      return;
+    }
+    session.admin = true;
+    saveSession();
+    ui.adminOpen = false; ui.adminErr = ''; ui.page = 'admin'; ui.picker = null;
+    render();
+    showToast(T('Du bist jetzt Admin.', 'You are now admin.'));
+  }
 
   async function doLogin() {
     const aid = ui.loginPick, acc = meta.accounts[aid], inp = $('login-pass');
@@ -613,7 +710,7 @@
     if (pw !== pw2) return err(T('Die Passwörter sind nicht gleich.', 'The passwords do not match.'));
     const pid = uid(), aid = uid(), salt = uid(), hash = await hashPw(salt, pw);
     session = { accountId: aid, user: name, keep: true };
-    patchMeta({ people: { [pid]: { name, photo: '', order: Object.keys(meta.people).length } }, accounts: { [aid]: { user: name, personId: pid, salt, hash, lang, clock: '24', lift: LIFT_DEFAULT, seen: [NEWS_ID] } }, catalogs: { [pid]: defaultCatalog(meta.oldItems) } });
+    patchMeta({ people: { [pid]: { name, photo: '', order: Object.keys(meta.people).length } }, accounts: { [aid]: { user: name, personId: pid, salt, hash, lang, clock: '24', lift: LIFT_DEFAULT, seen: NEWS.map((n) => n.id), names: {} } } });
     saveSession();
     delete drafts['reg-name'];
     ui.loginErr = ''; ui.loginMode = 'login'; ui.tab = 'start';
@@ -636,8 +733,20 @@
     tab: (el) => { const k = el.dataset.k === 'owe' ? 'owe' : 'start'; if (k === 'start' && ui.tab === 'start') ui.person = null; ui.tab = k; render(); scrollTop(); },
     'open-person': (el) => { ui.person = el.dataset.k; ui.qty = {}; ui.anim = 'push'; render(); scrollTop(); },
     back: () => { ui.person = null; ui.anim = 'back'; render(); },
-    'sheet-account': () => { ui.sheet = 'account'; ui.pwOpen = false; ui.pwErr = ''; ui.pwOk = ''; ui.photoSure = false; renderSheet(); },
-    'sheet-gifts': () => { ui.sheet = 'gifts'; renderSheet(); },
+    'sheet-account': () => openSettings('main'),
+    'sheet-gifts': () => openSettings(isAdmin() ? 'admin' : 'adv'), // Admin: Geschenke für alle; sonst die eigenen Namen
+    'set-page': (el) => { ui.page = el.dataset.k; ui.picker = null; ui.adminOpen = false; ui.adminErr = ''; ui.pwOpen = false; ui.pwErr = ''; ui.pwOk = ''; renderSheet(); },
+    'admin-toggle': () => { ui.adminOpen = !ui.adminOpen; ui.adminErr = ''; renderSheet(); if (ui.adminOpen) { const i = $('admin-pass'); if (i) i.focus(); } },
+    'admin-submit': adminLogin,
+    'admin-exit': () => { if (session) { session.admin = false; saveSession(); } ui.page = 'main'; ui.picker = null; render(); showToast(T('Admin verlassen.', 'Left admin mode.')); },
+    'emoji-open': (el) => { ui.picker = ui.picker === el.dataset.k ? null : el.dataset.k; renderSheet(); },
+    'emoji-group': (el) => { ui.pickGroup = Number(el.dataset.i) || 0; renderSheet(); },
+    'emoji-pick': (el) => {
+      const id = ui.picker;
+      if (!isAdmin() || !id) return;
+      ui.picker = null;
+      setGifts(giftList().map((g) => (g.id === id ? Object.assign({}, g, { emoji: el.dataset.e }) : g)));
+    },
     'sheet-close': closeSheet,
     qty: (el) => {
       const row = el.closest('[data-g]');
@@ -652,7 +761,7 @@
     'add-todo': addTodo,
     settle: (el) => settle(el.dataset.k),
     undo: () => { const f = toastUndo; hideToast(); if (f) f(); },
-    'news-ok': () => { const acc = account(); if (acc) patchMeta({ accounts: { [acc.id]: { seen: [...new Set([...(acc.seen || []), NEWS_ID])] } } }); },
+    'news-ok': () => { const acc = account(); if (acc) patchMeta({ accounts: { [acc.id]: { seen: [...new Set([...(acc.seen || []), ...NEWS.map((n) => n.id)])] } } }); },
     'photo-pick': () => photoInput.click(),
     'photo-clear': () => {
       clearTimeout(photoTimer);
@@ -672,11 +781,13 @@
     'pw-save': savePassword,
     logout: () => { session = null; saveSession(); closeSheet(); ui.tab = 'start'; ui.person = null; ui.loginPick = null; ui.loginErr = ''; render(); },
     'gift-count': (el) => {
-      const list = catalog(myPid()).slice();
-      if (Number(el.dataset.d) > 0 && list.length < 20) list.push({ id: 'g' + uid(), name: '', price: 1000 });
+      if (!isAdmin()) return;
+      const list = giftList().slice();
+      if (Number(el.dataset.d) > 0 && list.length < 20) list.push({ id: 'g' + uid(), name: '', emoji: GIFT_EMOJI, price: 1000 });
       else if (Number(el.dataset.d) < 0 && list.length > 1) list.pop();
       else return;
-      setCatalog(list);
+      if (ui.picker && !list.some((g) => g.id === ui.picker)) ui.picker = null;
+      setGifts(list);
     },
     'login-pick': (el) => { ui.loginPick = el.dataset.k; ui.loginErr = ''; render(); const i = $('login-pass'); if (i) i.focus(); },
     'login-back': () => { ui.loginPick = null; ui.loginMode = 'login'; ui.loginErr = ''; render(); },
@@ -686,7 +797,7 @@
   };
 
   function showAmounts(inp) {
-    const me = myPid(), id = inp.dataset.qty, g = me && catalog(me).find((x) => x.id === id), row = inp.closest('[data-g]');
+    const id = inp.dataset.qty, g = meta && giftList().find((x) => x.id === id), row = inp.closest('[data-g]');
     if (g && row) row.querySelectorAll('.act small').forEach((s) => { s.textContent = money(amountOf(ui.qty[id] || 1, g.price)); });
   }
   document.addEventListener('click', (e) => {
@@ -709,11 +820,16 @@
     if (t.dataset && t.dataset.qty) { const n = parseQty(t.value); ui.qty[t.dataset.qty] = Number.isFinite(n) ? n : (ui.qty[t.dataset.qty] || 1); t.value = fmtQty(ui.qty[t.dataset.qty]); showAmounts(t); return; }
     if (t.id === 'me-name') { const v = t.value.trim().slice(0, 24); if (v && v !== meta.people[me].name) patchMeta({ people: { [me]: { name: v } } }); else t.value = meta.people[me].name; return; }
     if (t.id === 'lift-px') { setLift(parseInt(t.value, 10)); return; }
-    if (t.dataset && t.dataset.gname) { setCatalog(catalog(me).map((g) => (g.id === t.dataset.gname ? Object.assign({}, g, { name: t.value.trim().slice(0, 24) }) : g))); return; }
+    if (t.dataset && t.dataset.gname) { setGifts(giftList().map((g) => (g.id === t.dataset.gname ? Object.assign({}, g, { name: t.value.trim().slice(0, 24) }) : g))); renderSheet(); return; }
     if (t.dataset && t.dataset.gprice) {
       const c = parseCents(t.value);
-      if (Number.isFinite(c)) setCatalog(catalog(me).map((g) => (g.id === t.dataset.gprice ? Object.assign({}, g, { price: c }) : g)));
-      else renderSheet();
+      if (Number.isFinite(c)) setGifts(giftList().map((g) => (g.id === t.dataset.gprice ? Object.assign({}, g, { price: c }) : g)));
+      renderSheet();
+      return;
+    }
+    if (t.dataset && t.dataset.myname) { // eigener Name, nur für dieses Konto
+      const acc = account();
+      if (acc) patchMeta({ accounts: { [acc.id]: { names: { [t.dataset.myname]: t.value.trim().slice(0, 24) } } } });
     }
   });
   document.addEventListener('keydown', (e) => {
@@ -725,6 +841,7 @@
     else if (id === 'reg-name' || id === 'reg-pass') { e.preventDefault(); const n = $(id === 'reg-name' ? 'reg-pass' : 'reg-pass2'); if (n) n.focus(); }
     else if (id === 'reg-pass2') { e.preventDefault(); doRegister(); }
     else if (id === 'pw-new2') { e.preventDefault(); savePassword(); }
+    else if (id === 'admin-pass') { e.preventDefault(); adminLogin(); }
     else if (t.tagName === 'INPUT') t.blur();
   });
 
@@ -758,7 +875,8 @@
       edge = false;
       const t = e.changedTouches[0];
       if (!t || t.clientX - x0 < 80) return;
-      if (ui.sheet) closeSheet();
+      if (ui.sheet && ui.page !== 'main') actions['set-page']({ dataset: { k: 'main' } });
+      else if (ui.sheet) closeSheet();
       else if (ui.person && ui.tab === 'start') actions.back();
     }, { passive: true });
   })();

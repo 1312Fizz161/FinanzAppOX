@@ -1,4 +1,4 @@
-/* Juna & Matti – neu aufgebaut (Version 0.6): dunkelgrau, zwei Punkte unten */
+/* Juna & Matti – neu aufgebaut (Version 0.7): dunkelgrau, zwei Punkte unten */
 :root {
   --bg: #1c1c1e;
   --bg-2: #242427;
@@ -95,10 +95,11 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 
 .gift { padding: 14px 0; }
 .g-top { display: flex; align-items: center; gap: 12px; }
-.g-ico { width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; color: #fff; background: linear-gradient(145deg, #ff6b8a, #ff9f0a); }
-.gift:nth-child(3n + 2) .g-ico { background: linear-gradient(145deg, #5e5ce6, #0a84ff); }
-.gift:nth-child(3n) .g-ico { background: linear-gradient(145deg, #30d158, #00b8a9); }
-.g-ico svg { width: 20px; height: 20px; stroke-width: 1.8; }
+.g-emo { flex: 0 0 auto; width: 38px; height: 38px; border-radius: 12px; display: grid; place-items: center; background: var(--fill); font-size: 22px; line-height: 1; }
+.g-emo.sm { width: 32px; height: 32px; border-radius: 10px; font-size: 19px; }
+button.g-emo { transition: transform 0.12s, box-shadow 0.12s; }
+button.g-emo:active { transform: scale(0.92); }
+button.g-emo.on { box-shadow: 0 0 0 2px var(--blue); }
 .g-top b { flex: 1; min-width: 0; font-size: 17px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .g-price { color: var(--muted); font-variant-numeric: tabular-nums; }
 .g-act { display: grid; grid-template-columns: auto 1fr 1fr; gap: 8px; margin-top: 12px; }
@@ -213,6 +214,23 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 .row-in.price { flex: 0 0 76px; }
 .unit { color: var(--muted); }
 .hint { margin: 4px 6px 0; color: var(--muted); font-size: 13px; line-height: 1.4; }
+
+/* Einstellungen: Unterseiten, Admin, Emoji-Auswahl */
+.sh-back { display: flex; align-items: center; gap: 2px; padding: 10px 6px 10px 0; color: var(--blue-text); font-size: 17px; font-weight: 500; }
+.sh-back svg { width: 22px; height: 22px; stroke-width: 2.2; }
+.sh-title { margin: 2px 4px 4px; font-size: 26px; font-weight: 700; letter-spacing: -0.01em; }
+.row.nav { color: var(--text); font-size: 16px; text-align: left; }
+.row.nav svg { width: 18px; height: 18px; color: var(--faint); }
+.row b { font-weight: 650; }
+.tag { flex: 0 0 auto; padding: 3px 9px; border-radius: 999px; background: var(--blue-soft); color: var(--blue-text); font-size: 12px; font-weight: 700; letter-spacing: 0.03em; }
+.picker { padding: 10px 12px 12px; }
+.pk-tabs { display: flex; gap: 2px; padding: 3px; border-radius: 12px; background: var(--fill); overflow-x: auto; scrollbar-width: none; }
+.pk-tabs::-webkit-scrollbar { display: none; }
+.pk-tabs button { flex: 1 0 34px; height: 34px; border-radius: 9px; font-size: 18px; opacity: 0.55; filter: grayscale(0.5); }
+.pk-tabs button.on { opacity: 1; filter: none; background: rgba(255, 255, 255, 0.14); }
+.pk-grid { display: grid; grid-template-columns: repeat(8, 1fr); gap: 2px; max-height: 236px; margin-top: 8px; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+.pk-grid button { aspect-ratio: 1; border-radius: 10px; font-size: 24px; line-height: 1; }
+.pk-grid button:active, .pk-grid button.on { background: var(--fill-2); }
 
 /* ---------- Anmeldung ---------- */
 .login {
