@@ -1,4 +1,4 @@
-/* Juna & Matti – neu aufgebaut (Version 0.8)
+/* Juna & Matti – neu aufgebaut (Version 0.5; 1.0 wird die Vollversion auf eigenem Server)
    Unten zwei Punkte:
    1. „Start“: Uhrzeit, Datum und die anderen Personen. Auf der Seite einer Person stehen die Geschenke
       (Plus/Minus, Kaufen, Leihen), das Geld, das sie dir schuldet, und eine Liste zum Abhaken.
@@ -22,11 +22,12 @@
   const LOCAL = 'ge.local'; // Ablage im Browser, wenn kein Online-Speicher da ist
   const OLD_LOCAL = 'finanzappox.v1'; // bisheriger Stand im Browser
   const META = 'ge/meta', ENTRIES = 'ge_entries', OLD = 'app/state';
-  const VERSION = '0.8';
+  const VERSION = '0.5'; // wird unter dem Datum („V. 0.5“) und in den Einstellungen angezeigt
   // Neuigkeiten: jede erscheint einmal je Konto auf der Startseite
   const NEWS = [
     { id: 'neu-0.6', de: 'Die App ist neu aufgebaut. Unten gibt es zwei Punkte: Hier unter „Start“ tippst du auf eine Person und trägst Geschenke, Geld und offene Sachen ein. Unter „Ich schulde“ siehst du, was du anderen noch schuldest.', en: 'The app has been rebuilt. There are two items at the bottom: here under “Home” tap a person to add gifts, money and open things. “I owe” shows what you still owe others.' },
     { id: 'admin-0.7', de: 'Neu: Die Geschenke haben Emojis. Der Admin legt Namen, Emojis und Preise für alle fest. Unter Einstellungen › Erweiterte Einstellungen kannst du die Namen nur für dich ändern.', en: 'New: gifts have emojis. The admin sets names, emojis and prices for everyone. Under Settings › Advanced settings you can change the names just for yourself.' },
+    { id: 'ver-label', de: 'Neu: Unter dem Datum steht jetzt ganz klein die Version.', en: 'New: the version is now shown in small print under the date.' },
     { id: 'view-as-0.8', admin: true, de: 'Neu für Admins: Ganz oben in den Einstellungen steht „Anmelden als“. Ein Tipp auf ein Konto, und du bist sofort dort angemeldet und bleibst Admin. Oben siehst du, als wer du die App gerade siehst; ein Tipp darauf bringt dich zurück.', en: 'New for admins: “Sign in as” is at the very top of Settings. Tap an account and you are signed in there right away, and you stay admin. The bar at the top shows whose app you are seeing; tap it to come back.' }
   ];
   const ADMIN_HASH = '8a57b24a425eba4a232e88212eade47de5ab8e1510dae5e338b6417eb6e6572d'; // dasselbe Admin-Passwort wie bisher (Salz „fx1“)
@@ -373,7 +374,7 @@
     return `
     <section class="page start" data-key="start">
       <div class="topbar"><span></span><button class="me-btn" data-a="sheet-account" aria-label="${T('Einstellungen', 'Settings')}">${avatar(me, 'sm')}</button></div>
-      <div class="clock"><div class="time" id="clock-time">${clockHtml()}</div><div class="date" id="clock-date">${dateStr()}</div></div>
+      <div class="clock"><div class="time" id="clock-time">${clockHtml()}</div><div class="date" id="clock-date">${dateStr()}</div><div class="app-ver">V. ${VERSION}</div></div>
       ${news.length ? `
       <div class="news" data-key="news">${news.map((n) => `<p>${esc(T(n.de, n.en))}</p>`).join('')}
         <button class="pill" data-a="news-ok">${T('Verstanden', 'Got it')}</button></div>` : ''}

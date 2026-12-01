@@ -1,4 +1,4 @@
-/* Juna & Matti – neu aufgebaut (Version 0.8): dunkelgrau, zwei Punkte unten */
+/* Juna & Matti – neu aufgebaut (Version 0.5): dunkelgrau, zwei Punkte unten */
 :root {
   --bg: #1c1c1e;
   --bg-2: #242427;
@@ -57,6 +57,7 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 .time { font-size: clamp(64px, 22vw, 96px); font-weight: 200; letter-spacing: -0.03em; line-height: 1; font-variant-numeric: tabular-nums; }
 .time .ap { margin-left: 0.12em; font-size: 0.3em; font-weight: 400; letter-spacing: 0; }
 .date { margin-top: 10px; font-size: 18px; font-weight: 500; color: var(--muted); }
+.app-ver { margin-top: 6px; font-size: 11px; font-weight: 500; letter-spacing: 0.06em; color: var(--faint); }
 
 .news { margin-bottom: 16px; padding: 14px 16px; border-radius: 18px; background: linear-gradient(135deg, rgba(10, 132, 255, 0.22), rgba(94, 92, 230, 0.18)); border: 1px solid rgba(10, 132, 255, 0.28); }
 .news p { margin: 0 0 12px; font-size: 15px; line-height: 1.4; }
