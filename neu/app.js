@@ -10,7 +10,9 @@
    Funktionen (in den Einstellungen ein- und ausschaltbar, je ein Reiter unten):
    3. „Konsumieren“: Vorrat aus Gekauftem und Geliehenem, konsumieren, Tagesziele, die langsam sinken können.
    4. „Zigaretten“: zählen mit Tagesziel, das langsam sinken kann, Woche, Serie, Kosten.
-   Zählerdaten je Konto in ge_track/<Konto>.
+   5. „Notizen“: Notizen schreiben, auf Wunsch mit anderen teilen (ge_notes, je Notiz ein Dokument).
+   Zählerdaten je Konto in ge_track/<Konto>. Admin: „Alles zurücksetzen“ löscht Einträge und Zähler,
+   Namen, Konten, Notizen und Einstellungen bleiben.
    Daten: ge/meta (Personen, Konten, Geschenke für alle) und ge_entries (jeder Eintrag ein eigenes Dokument).
    Beim ersten Start werden Personen und Konten aus dem bisherigen Stand (app/state) übernommen;
    app/state wird dabei nur gelesen und nie verändert. */
@@ -26,7 +28,7 @@
   const LKEY = 'finanzappox.lang';
   const LOCAL = 'ge.local'; // Ablage im Browser, wenn kein Online-Speicher da ist
   const OLD_LOCAL = 'finanzappox.v1'; // bisheriger Stand im Browser
-  const META = 'ge/meta', ENTRIES = 'ge_entries', OLD = 'app/state', TRACK = 'ge_track';
+  const META = 'ge/meta', ENTRIES = 'ge_entries', OLD = 'app/state', TRACK = 'ge_track', NOTES = 'ge_notes';
   const VERSION = '0.5'; // wird unter dem Datum („V. 0.5“) und in den Einstellungen angezeigt
   // Neuigkeiten: jede erscheint einmal je Konto auf der Startseite
   const NEWS = [
@@ -35,6 +37,9 @@
     { id: 'teilzahlung', de: 'Neu: Schulden kannst du jetzt auch in Teilen bezahlen. Trag unter „Ich schulde“ einen Teilbetrag ein, dann steht dort nur noch der Rest.', en: 'New: you can now pay debts in parts. Enter a partial amount under “I owe” and only the rest remains.' },
     { id: 'funktionen', de: 'Neu in den Einstellungen unter „Funktionen“: Konsumieren und Zigaretten zählen, jeweils mit Zielen, die langsam sinken können. Jede Funktion bekommt unten einen eigenen Reiter.', en: 'New in Settings under “Features”: Consume and Count cigarettes, each with goals that can slowly go down. Each feature gets its own tab at the bottom.' },
     { id: 'ver-label', de: 'Neu: Unter dem Datum steht jetzt ganz klein die Version.', en: 'New: the version is now shown in small print under the date.' },
+    { id: 'umzug', when: (a) => a.mig, de: 'Aus der alten App übernommen: Konten, Namen, Notizen, offene Schulden und Kontostände, Vorrat und Zigaretten. Unter Einstellungen › Funktionen schaltest du Reiter ein und aus.', en: 'Carried over from the old app: accounts, names, notes, open debts and balances, stock and cigarettes. Under Settings › Features you can switch tabs on and off.' },
+    { id: 'notizen', de: 'Neu in den Einstellungen unter „Funktionen“: Notizen. Schreib Notizen und teile sie, wenn du willst, mit anderen.', en: 'New in Settings under “Features”: Notes. Write notes and share them with others if you like.' },
+    { id: 'reset', admin: true, de: 'Neu für Admins: In den Einstellungen über „Abmelden“ steht „Alles zurücksetzen“ (zweimal tippen). Es löscht alle Käufe, Leihen, Geld, offenen Sachen und Zähler. Namen, Konten, Notizen und Einstellungen bleiben.', en: 'New for admins: “Reset everything” is in Settings above “Log out” (tap twice). It deletes all purchases, loans, money, open items and counters. Names, accounts, notes and settings stay.' },
     { id: 'view-as-0.8', admin: true, de: 'Neu für Admins: Ganz oben in den Einstellungen steht „Anmelden als“. Ein Tipp auf ein Konto, und du bist sofort dort angemeldet und bleibst Admin. Oben siehst du, als wer du die App gerade siehst; ein Tipp darauf bringt dich zurück.', en: 'New for admins: “Sign in as” is at the very top of Settings. Tap an account and you are signed in there right away, and you stay admin. The bar at the top shows whose app you are seeing; tap it to come back.' }
   ];
   const ADMIN_HASH = '8a57b24a425eba4a232e88212eade47de5ab8e1510dae5e338b6417eb6e6572d'; // dasselbe Admin-Passwort wie bisher (Salz „fx1“)
@@ -106,19 +111,23 @@
     use: '<svg viewBox="0 0 24 24"><path d="M4.6 9.5h14.8l-1.1 9.2a2.2 2.2 0 0 1-2.2 1.9H7.9a2.2 2.2 0 0 1-2.2-1.9z"/><path d="M3.5 6.2h17v3.3h-17z"/><path d="M12 17.4v-5M9.8 14.4l2.2-2.2 2.2 2.2"/></svg>',
     cig: '<svg viewBox="0 0 24 24"><rect x="2.5" y="13.5" width="16" height="4" rx="1.2"/><path d="M14 13.5v4M21 13.5v4"/><path d="M18.6 10.8c0-1.6 2-1.6 2-3.2s-1.4-2-1.4-3.3"/></svg>',
     plus: '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>',
-    undo: '<svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>'
+    undo: '<svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>',
+    note: '<svg viewBox="0 0 24 24"><path d="M14.5 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7.5z"/><path d="M14.5 3v4.5H19M9 12.5h6M9 16.5h4"/></svg>',
+    trash: '<svg viewBox="0 0 24 24"><path d="M4 7h16M9.5 7V4.8h5V7M6.5 7l.9 12.2a1.9 1.9 0 0 0 1.9 1.8h5.4a1.9 1.9 0 0 0 1.9-1.8L17.5 7M10 11v6M14 11v6"/></svg>'
   };
 
   /* ---------- Zustand ---------- */
   let meta = null; // { people: {id: {name, photo, order}}, accounts: {id: {..., names: {giftId: eigener Name}}}, gifts: [{id, name, emoji, price}] }
   let entries = new Map(); // Einträge (Käufe und bezahltes Geliehenes bleiben für den Vorrat gespeichert)
   let tracks = {}; // Zähler je Konto: { smoke: {...}, use: {...} }
+  let notes = new Map(); // Notizen: { by: Person, shared: [Personen], text, ts, up }
+  const noteTimers = {}, notePend = new Set(), noteChains = {};
   const trackSeen = {}, trackQ = {};
   let session = readSession();
   let ready = false, mode = 'local', failMsg = '';
   let db = null, metaRef = null, col = null, cloudUid = null, migrating = false;
   const drafts = {}; // Eingaben, die beim Neuzeichnen erhalten bleiben
-  const ui = { tab: 'start', person: null, sheet: null, qty: {}, anim: null, pwOpen: false, pwErr: '', pwOk: '', photoSure: false, loginPick: null, loginMode: 'login', loginErr: '', slow: false, page: 'main', adminOpen: false, adminErr: '', picker: null, pickGroup: 0, useQty: {} };
+  const ui = { tab: 'start', person: null, sheet: null, qty: {}, anim: null, pwOpen: false, pwErr: '', pwOk: '', photoSure: false, loginPick: null, loginMode: 'login', loginErr: '', slow: false, page: 'main', adminOpen: false, adminErr: '', picker: null, pickGroup: 0, useQty: {}, note: null, newNote: null, noteDelSure: false, swiped: null, resetSure: false };
 
   // Eigenes Konto der Anmeldung; im Admin-Modus kann man die App wie ein anderes Konto sehen („Anmelden als“, wie bisher)
   const realAccount = () => (session && meta && meta.accounts[session.accountId] ? Object.assign({ id: session.accountId }, meta.accounts[session.accountId]) : null);
@@ -155,20 +164,94 @@
     });
   }
 
-  // Übernahme aus dem bisherigen Stand: Personen (Name, Foto), Konten (Passwörter, Sprache, Uhr, Menü-Höhe) und Preise
-  function metaFromOld(old) {
-    const m = { v: 2, people: {}, accounts: {}, gifts: [], oldItems: [], ts: Date.now() };
-    const items = old && Array.isArray(old.items) ? old.items.map((it) => ({ price: Number(it && it.price) })) : [];
-    m.oldItems = items;
-    (old && Array.isArray(old.people) ? old.people : []).forEach((p, i) => {
-      if (p && p.id) m.people[p.id] = { name: String(p.name || ''), photo: typeof p.photo === 'string' ? p.photo : '', order: i };
+  // Übernahme aus der bisherigen App (app/state wird nur gelesen): Personen, Konten mit Passwörtern und Einstellungen,
+  // Geschenke mit Namen, Emojis und Preisen, eigene Namen, offene Leihen und Kontostände, Vorrat, Zigaretten, Notizen
+  // und die Schulden-Liste (als Notiz der Person). Die neuen Dokumente haben feste Kennungen: doppelt übernehmen schadet nicht.
+  function migrateOld(old) {
+    const o = isObj(old) ? old : {}, now = Date.now();
+    const m = { v: 2, people: {}, accounts: {}, gifts: [], oldItems: [], ts: now };
+    const items = Array.isArray(o.items) ? o.items.filter((it) => it && it.id) : [];
+    m.oldItems = items.map((it) => ({ price: Number(it.price) }));
+    (Array.isArray(o.people) ? o.people : []).forEach((x, i) => { if (x && x.id) m.people[x.id] = { name: String(x.name || ''), photo: typeof x.photo === 'string' ? x.photo : '', order: i }; });
+    const gid = {};
+    m.gifts = items.length ? items.slice(0, 20).map((it, i) => {
+      gid[it.id] = 'g' + (i + 1);
+      const pr = Number(it.price);
+      return { id: 'g' + (i + 1), name: String(it.name || '').slice(0, 24), emoji: typeof it.emoji === 'string' && it.emoji.trim() ? it.emoji.trim().slice(0, 16) : GIFT_EMOJI, price: Number.isFinite(pr) && pr >= 0 ? Math.round(pr * 100) : 1000 };
+    }) : defaultCatalog([]);
+    const olds = (Array.isArray(o.accounts) ? o.accounts : []).filter((a) => a && a.id && a.salt && a.hash && m.people[a.personId]);
+    const seen = NEWS.filter((n) => !n.admin && n.id !== 'neu-0.6' && n.id !== 'umzug').map((n) => n.id);
+    olds.forEach((a) => {
+      const names = {};
+      Object.keys(isObj(a.names) ? a.names : {}).forEach((k) => { const v = String(a.names[k] || '').trim().slice(0, 24); if (gid[k] && v) names[gid[k]] = v; });
+      m.accounts[a.id] = { user: String(a.user || ''), personId: a.personId, salt: a.salt, hash: a.hash, lang: a.lang === 'en' ? 'en' : 'de', clock: a.clock === '12' ? '12' : '24', lift: typeof a.dockLift === 'number' ? a.dockLift : LIFT_DEFAULT, seen: seen.slice(), names, mig: true, feat: { use: false, smoke: !!(a.feat && a.feat.zig), notes: false } };
     });
-    (old && Array.isArray(old.accounts) ? old.accounts : []).forEach((a) => {
-      if (!a || !a.id || !a.salt || !a.hash || !m.people[a.personId]) return;
-      m.accounts[a.id] = { user: String(a.user || ''), personId: a.personId, salt: a.salt, hash: a.hash, lang: a.lang === 'en' ? 'en' : 'de', clock: a.clock === '12' ? '12' : '24', lift: typeof a.dockLift === 'number' ? a.dockLift : LIFT_DEFAULT, seen: [], names: {}, feat: { use: false, smoke: !!(a.feat && a.feat.zig) } };
+    // Buchungen wie in der bisherigen App: verwehrte und unbestätigte Leihen zählen nicht
+    const tx = (Array.isArray(o.tx) ? o.tx : []).filter((t) => t && t.st !== 'denied' && !(t.type === 'loan' && t.st === 'pending'));
+    const r2 = (x) => Math.round(x * 100) / 100;
+    const tval = (t) => Math.ceil(Math.round((Number(t.qty) || 0) * (Number(t.price) || 0) * 100 * 1e4) / 1e4 - 1e-9) / 100;
+    const sumQ = (i, f, type, to) => qn(tx.reduce((x, t) => x + (t.itemId === i && t.from === f && t.type === type && (!to || t.to === to) ? Number(t.qty) || 0 : 0), 0));
+    const sumM = (i, f, type, to) => tx.reduce((x, t) => x + (t.itemId === i && t.from === f && t.type === type && t.to === to ? tval(t) : 0), 0);
+    const held = (i, k) => qn(sumQ(i, k, 'buy') + sumQ(i, k, 'loan') - sumQ(i, k, 'eat') - sumQ(i, k, 'ret') - sumQ(i, k, 'retl') - sumQ(i, k, 'del'));
+    const balance = (k) => r2(tx.reduce((sum, t) => {
+      const v = tval(t);
+      if (t.type === 'cash') return sum + (t.from === k ? v : 0);
+      if (t.type === 'schuldpay') return sum - (t.from === k ? v : 0);
+      if (t.type === 'buy' || t.type === 'settle' || t.type === 'transfer') return sum + (t.to === k ? v : 0) - (t.from === k ? v : 0);
+      if (t.type === 'ret') return sum + (t.from === k ? v : 0) - (t.to === k ? v : 0);
+      return sum;
+    }, 0));
+    const pids = Object.keys(m.people), entries = [], tracks = {}, notes = [];
+    // Offene Leihen (geliehen, weder bezahlt noch zurückgegeben): wer hat bei wem was offen
+    pids.forEach((a) => pids.forEach((b) => {
+      if (a === b) return;
+      items.slice(0, 20).forEach((it, idx) => {
+        const u = qn(sumQ(it.id, a, 'loan', b) - sumQ(it.id, a, 'settle', b) - sumQ(it.id, a, 'retl', b));
+        const eur = r2(sumM(it.id, a, 'loan', b) - sumM(it.id, a, 'settle', b) - sumM(it.id, a, 'retl', b));
+        if (u <= 1e-9 || eur < 0.01) return;
+        const last = tx.filter((t) => t.type === 'loan' && t.from === a && t.to === b && t.itemId === it.id).reduce((x, t) => Math.max(x, Number(t.ts) || 0), 0) || now;
+        entries.push({ id: `m-loan-${a}-${b}-${it.id}`, kind: 'loan', from: b, to: a, gift: 'g' + (idx + 1), no: idx + 1, name: String(it.name || '').slice(0, 24), emoji: it.emoji || GIFT_EMOJI, price: Math.round((eur / u) * 100), qty: u, amount: Math.round(eur * 100), text: '', ts: last, by: b, mig: 1 });
+      });
+    }));
+    // Kontostände (Finanzen): wer im Minus ist, schuldet denen im Plus
+    const debt = pids.map((x) => ({ p: x, v: -balance(x) })).filter((x) => x.v >= 0.01).sort((x, y) => y.v - x.v);
+    const cred = pids.map((x) => ({ p: x, v: balance(x) })).filter((x) => x.v >= 0.01).sort((x, y) => y.v - x.v);
+    while (debt.length && cred.length) {
+      const d = debt[0], c = cred[0], amt = r2(Math.min(d.v, c.v));
+      if (amt >= 0.01) entries.push({ id: `m-bal-${d.p}-${c.p}`, kind: 'money', from: c.p, to: d.p, gift: '', no: 0, name: '', emoji: '', price: 0, qty: 0, amount: Math.round(amt * 100), text: '@bal', ts: now, by: c.p, mig: 1 });
+      d.v = r2(d.v - amt); c.v = r2(c.v - amt);
+      if (d.v < 0.01) debt.shift();
+      if (c.v < 0.01) cred.shift();
+    }
+    // Vorrat und Zigaretten je Konto
+    olds.forEach((a) => {
+      const pid = a.personId, z = isObj(o.zig) && isObj(o.zig[pid]) ? o.zig[pid] : null, days = {}, add = {};
+      if (z && isObj(z.days)) Object.keys(z.days).forEach((k) => {
+        const n = Math.max(0, Math.min(200, Math.round(Number(z.days[k]) || 0)));
+        if (DAY_RE.test(k) && n > 0) { const noon = keyDate(k).getTime() + 12 * 3600000; days[k] = Array.from({ length: n }, (_, j) => noon + j * 60000); }
+      });
+      items.slice(0, 20).forEach((it, idx) => { const h = held(it.id, pid); if (h > 0) add['g' + (idx + 1)] = h; });
+      const goal = z && z.goal != null && Number.isFinite(Number(z.goal)) ? Math.max(0, Math.min(200, Number(z.goal))) : null;
+      if (Object.keys(days).length || Object.keys(add).length || goal != null) {
+        tracks[a.id] = { acc: a.id, smoke: { goal: goal != null ? goal : 10, taper: { on: false, step: 1, every: 3, min: 0, from: '' }, pack: { price: 0, size: 20 }, days }, use: { goals: {}, add, days: {} } };
+      }
+      if (Object.keys(add).length) m.accounts[a.id].feat.use = true;
     });
-    m.gifts = defaultCatalog(items);
-    return m;
+    // Notizen (Aufgaben werden zu Zeilen mit ☑ oder ☐) und die Schulden-Liste als Notiz
+    (Array.isArray(o.notes) ? o.notes : []).forEach((n) => {
+      if (!n || !n.id || !m.people[n.by]) return;
+      const text = [String(n.text || '').trim(), ...(Array.isArray(n.tasks) ? n.tasks : []).filter((t) => t && t.t).map((t) => (t.done ? '☑ ' : '☐ ') + String(t.t).trim())].filter(Boolean).join('\n');
+      if (text) notes.push({ id: 'm-' + n.id, by: n.by, shared: [...new Set((Array.isArray(n.shared) ? n.shared : []).filter((x) => m.people[x] && x !== n.by))], text: text.slice(0, 20000), ts: Number(n.ts) || now, up: Number(n.ts) || now });
+    });
+    pids.forEach((pid) => {
+      const list = isObj(o.schulden) && Array.isArray(o.schulden[pid]) ? o.schulden[pid].filter((x) => x && Number(x.cents) > 0) : [];
+      if (!list.length) return;
+      const en = olds.some((a) => a.personId === pid && a.lang === 'en');
+      const eur = (c) => new Intl.NumberFormat(en ? 'en-GB' : 'de-DE', { style: 'currency', currency: 'EUR' }).format(c / 100);
+      notes.push({ id: 'm-schulden-' + pid, by: pid, shared: [], text: [en ? 'Debts (from the old app)' : 'Schulden (aus der alten App)', ...list.map((x) => `${String(x.name || '').trim() || '?'}: ${eur(Number(x.cents))}`)].join('\n'), ts: now, up: now });
+    });
+    olds.forEach((a) => { if (notes.some((n) => n.by === a.personId || n.shared.includes(a.personId))) m.accounts[a.id].feat.notes = true; });
+    return { meta: m, entries, tracks, notes };
   }
   function normalizeMeta(d) {
     const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
@@ -179,7 +262,7 @@
       const a = obj(A[id]);
       if (!a.salt || !a.hash || !a.personId) return;
       const l = Number(a.lift);
-      m.accounts[id] = { user: String(a.user || ''), personId: String(a.personId), salt: String(a.salt), hash: String(a.hash), lang: a.lang === 'en' ? 'en' : 'de', clock: a.clock === '12' ? '12' : '24', lift: a.lift != null && Number.isFinite(l) ? Math.max(LIFT_MIN, Math.min(LIFT_MAX, Math.round(l))) : LIFT_DEFAULT, seen: Array.isArray(a.seen) ? a.seen.map(String) : [], names: {}, feat: { use: !!obj(a.feat).use, smoke: !!obj(a.feat).smoke } };
+      m.accounts[id] = { user: String(a.user || ''), personId: String(a.personId), salt: String(a.salt), hash: String(a.hash), lang: a.lang === 'en' ? 'en' : 'de', clock: a.clock === '12' ? '12' : '24', lift: a.lift != null && Number.isFinite(l) ? Math.max(LIFT_MIN, Math.min(LIFT_MAX, Math.round(l))) : LIFT_DEFAULT, seen: Array.isArray(a.seen) ? a.seen.map(String) : [], names: {}, feat: { use: !!obj(a.feat).use, smoke: !!obj(a.feat).smoke, notes: !!obj(a.feat).notes }, mig: !!a.mig };
       const N = obj(a.names); // eigene Namen; leer heißt: Name vom Admin
       Object.keys(N).forEach((k) => { const v = String(N[k] == null ? '' : N[k]).slice(0, 24); if (v.trim()) m.accounts[id].names[k] = v; });
     });
@@ -199,7 +282,11 @@
   }
   function normEntry(id, b) {
     if (!b || typeof b !== 'object' || !['buy', 'loan', 'money', 'todo'].includes(b.kind) || !b.from || !b.to) return null;
-    return { id, kind: b.kind, from: String(b.from), to: String(b.to), gift: String(b.gift || ''), no: Number(b.no) || 0, name: String(b.name || ''), emoji: String(b.emoji || ''), price: Math.round(Number(b.price) || 0), qty: qn(Number(b.qty) || 0), amount: Math.max(0, Math.round(Number(b.amount) || 0)), text: String(b.text || ''), ts: Number(b.ts) || 0, by: String(b.by || ''), done: Number(b.done) || 0, orig: Math.max(0, Math.round(Number(b.orig) || 0)) };
+    return { id, kind: b.kind, from: String(b.from), to: String(b.to), gift: String(b.gift || ''), no: Number(b.no) || 0, name: String(b.name || ''), emoji: String(b.emoji || ''), price: Math.round(Number(b.price) || 0), qty: qn(Number(b.qty) || 0), amount: Math.max(0, Math.round(Number(b.amount) || 0)), text: String(b.text || ''), ts: Number(b.ts) || 0, by: String(b.by || ''), done: Number(b.done) || 0, orig: Math.max(0, Math.round(Number(b.orig) || 0)), mig: b.mig ? 1 : 0 };
+  }
+  function normNote(id, b) {
+    if (!isObj(b) || !b.by) return null;
+    return { id, by: String(b.by), shared: Array.isArray(b.shared) ? [...new Set(b.shared.map(String))] : [], text: String(b.text == null ? '' : b.text).slice(0, 20000), ts: Number(b.ts) || 0, up: Number(b.up) || Number(b.ts) || 0 };
   }
   const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
   const deepMerge = (a, b) => { const out = Object.assign({}, a); Object.keys(b).forEach((k) => { out[k] = isObj(b[k]) && isObj(out[k]) ? deepMerge(out[k], b[k]) : b[k]; }); return out; };
@@ -251,12 +338,12 @@
     return t;
   }
   const trackOf = (aid) => tracks[aid] || normTrack(null);
-  const feat = () => { const a = account(); return (a && a.feat) || { use: false, smoke: false }; };
+  const feat = () => { const a = account(); return (a && a.feat) || { use: false, smoke: false, notes: false }; };
   const useCfg = (u, g) => u.goals[g] || { goal: null, taper: normTaper(null) };
   // Vorrat je Geschenk: gekauft oder geliehen (auch schon bezahlt) plus selbst eingetragen, minus konsumiert
   function stockMap(pid, aid) {
     const map = new Map(), add = (k, f, q) => { const o = map.get(k) || { acq: 0, used: 0 }; o[f] = qn(o[f] + q); map.set(k, o); };
-    all().forEach((e) => { if (e.to === pid && (e.kind === 'buy' || e.kind === 'loan') && e.gift && e.qty > 0) add(e.gift, 'acq', e.qty); });
+    all().forEach((e) => { if (e.to === pid && (e.kind === 'buy' || e.kind === 'loan') && e.gift && e.qty > 0 && !e.mig) add(e.gift, 'acq', e.qty); }); // Übernommenes steckt schon im Vorrat
     const u = trackOf(aid).use;
     Object.keys(u.add).forEach((g) => add(g, 'acq', u.add[g]));
     Object.keys(u.days).forEach((k) => u.days[k].forEach((x) => add(x.g, 'used', x.q)));
@@ -285,7 +372,7 @@
     const d = Math.floor(h / 24);
     return T(`Letzte vor ${d} ${d === 1 ? 'Tag' : 'Tagen'}`, `Last one ${d} ${d === 1 ? 'day' : 'days'} ago`);
   }
-  const visibleNews = (acc) => (isViewing() || !acc ? [] : NEWS.filter((n) => !(acc.seen || []).includes(n.id) && (!n.admin || isAdmin())));
+  const visibleNews = (acc) => (isViewing() || !acc ? [] : NEWS.filter((n) => !(acc.seen || []).includes(n.id) && (!n.admin || isAdmin()) && (!n.when || n.when(acc))));
 
   /* ---------- Anmeldung ---------- */
   function readSession() {
@@ -314,15 +401,18 @@
 
   /* ---------- Speicher ---------- */
   function readOldLocal() { try { return JSON.parse(ls.get(OLD_LOCAL) || 'null'); } catch { return null; } }
-  function persistLocal() { if (mode === 'local') ls.set(LOCAL, JSON.stringify({ meta, entries: all(), tracks })); }
+  function persistLocal() { if (mode === 'local') ls.set(LOCAL, JSON.stringify({ meta, entries: all(), tracks, notes: [...notes.values()] })); }
   function startLocal() {
     mode = 'local';
     let saved = null;
     try { saved = JSON.parse(ls.get(LOCAL) || 'null'); } catch { saved = null; }
-    meta = saved && saved.meta ? normalizeMeta(saved.meta) : metaFromOld(readOldLocal());
-    entries = new Map(((saved && saved.entries) || []).map((e) => [e.id, normEntry(e.id, e)]).filter(([, e]) => e));
+    const mg = saved && saved.meta ? null : migrateOld(readOldLocal());
+    meta = mg ? normalizeMeta(mg.meta) : normalizeMeta(saved.meta);
+    entries = new Map(((mg ? mg.entries : saved.entries) || []).map((e) => [e.id, normEntry(e.id, e)]).filter(([, e]) => e));
     tracks = {};
-    Object.keys(isObj(saved && saved.tracks) ? saved.tracks : {}).forEach((aid) => { tracks[aid] = normTrack(saved.tracks[aid]); });
+    const tr = mg ? mg.tracks : (isObj(saved.tracks) ? saved.tracks : {});
+    Object.keys(tr).forEach((aid) => { tracks[aid] = normTrack(tr[aid]); });
+    notes = new Map(((mg ? mg.notes : saved.notes) || []).map((n) => [n.id, normNote(n.id, n)]).filter(([, n]) => n));
     ready = true;
     persistLocal();
     render();
@@ -349,8 +439,17 @@
           if (!got || got.acquired !== false) {
             let old = null;
             try { const o = await db.doc(OLD).get(); old = o.exists ? o.data() : null; } catch { old = null; }
-            const m = metaFromOld(old || readOldLocal());
-            try { const again = await metaRef.get(); if (!again.exists) await metaRef.set(m); } catch { meta = normalizeMeta(m); ready = true; render(); }
+            const mg = migrateOld(old || readOldLocal());
+            try {
+              const again = await metaRef.get();
+              if (!again.exists) {
+                // erst Einträge, Zähler und Notizen, zuletzt ge/meta: ge/meta heißt „übernommen“
+                for (const e of mg.entries) { const data = Object.assign({}, e); delete data.id; await col.doc(e.id).set(data); }
+                for (const aid of Object.keys(mg.tracks)) { await db.doc(TRACK + '/' + aid).set(mg.tracks[aid]); trackSeen[aid] = true; }
+                for (const n of mg.notes) { const data = Object.assign({}, n); delete data.id; await db.doc(NOTES + '/' + n.id).set(data); }
+                await metaRef.set(mg.meta);
+              }
+            } catch { meta = normalizeMeta(mg.meta); ready = true; render(); }
           }
         } finally { migrating = false; }
         return;
@@ -365,10 +464,18 @@
       entries = new Map(snap.docs.filter((x) => x.exists).map((x) => [x.id, normEntry(x.id, x.data())]).filter(([, e]) => e));
       render();
     }, () => {});
+    db.collection(NOTES).onSnapshot((snap) => { // Notizen; was gerade getippt und noch nicht gespeichert ist, bleibt
+      const next = new Map();
+      snap.docs.forEach((x) => { if (!x.exists) return; const n = normNote(x.id, x.data()); if (n) next.set(x.id, n); });
+      notePend.forEach((id) => { if (notes.has(id)) next.set(id, notes.get(id)); else next.delete(id); });
+      notes = next;
+      render();
+    }, () => {});
     db.collection(TRACK).onSnapshot((snap) => { // Zähler je Konto (Zigaretten, Konsumieren)
       snap.docs.forEach((x) => {
         if (!x.exists) return;
         const q = trackQ[x.id];
+        if (q && q.full) return; // gleich wird ganz ersetzt (Zurücksetzen)
         tracks[x.id] = normTrack(q && q.pending ? deepMerge(x.data(), q.pending) : x.data());
         trackSeen[x.id] = true;
       });
@@ -413,15 +520,37 @@
   async function flushTrack(aid) {
     const q = trackQ[aid], ref = db.doc(TRACK + '/' + aid);
     q.busy = true;
-    while (q.pending) {
-      const p = q.pending;
-      q.pending = null;
+    while (q.pending || q.full) {
+      const full = q.full || !trackSeen[aid], p = q.pending;
+      q.pending = null; q.full = false;
       try {
-        if (trackSeen[aid]) await ref.update(p);
-        else { await ref.set(Object.assign({ acc: aid }, trackOf(aid))); trackSeen[aid] = true; }
+        if (full) { await ref.set(Object.assign({ acc: aid }, trackOf(aid))); trackSeen[aid] = true; }
+        else await ref.update(p);
       } catch { failSave(); }
     }
     q.busy = false;
+  }
+  // Zähler eines Kontos ganz ersetzen (beim Zurücksetzen und Rückgängig)
+  function replaceTrack(aid, data) {
+    tracks[aid] = normTrack(data);
+    if (mode !== 'cloud') { persistLocal(); return; }
+    const q = trackQ[aid] || (trackQ[aid] = { pending: null, busy: false });
+    q.pending = null; q.full = true;
+    if (!q.busy) flushTrack(aid);
+  }
+  // Notizen: nach dem Tippen kurz warten, dann speichern; immer nur ein Schreibvorgang je Notiz
+  const writeNote = (id, fn) => { notePend.add(id); noteChains[id] = (noteChains[id] || Promise.resolve()).then(fn).catch(failSave).then(() => { if (!noteTimers[id]) notePend.delete(id); }); };
+  function saveNote(id) {
+    clearTimeout(noteTimers[id]); noteTimers[id] = null;
+    const n = notes.get(id);
+    if (!n) return;
+    if (mode === 'cloud') { const data = { by: n.by, shared: n.shared.slice(), text: n.text, ts: n.ts, up: n.up }; writeNote(id, () => db.doc(NOTES + '/' + id).set(data)); } else persistLocal();
+  }
+  function queueNote(id) { notePend.add(id); clearTimeout(noteTimers[id]); noteTimers[id] = setTimeout(() => saveNote(id), 600); }
+  function removeNote(id) {
+    clearTimeout(noteTimers[id]); noteTimers[id] = null;
+    notes.delete(id);
+    if (mode === 'cloud') writeNote(id, () => db.doc(NOTES + '/' + id).delete()); else persistLocal();
   }
   function dropEntry(id) {
     entries.delete(id);
@@ -492,14 +621,16 @@
     const me = myPid();
     if (ui.person && (!meta.people[ui.person] || ui.person === me)) ui.person = null;
     const f = feat();
-    if ((ui.tab === 'use' && !f.use) || (ui.tab === 'smoke' && !f.smoke)) ui.tab = 'start';
-    const page = ui.tab === 'owe' ? oweHtml(me) : ui.tab === 'use' ? useHtml(me) : ui.tab === 'smoke' ? smokeHtml(me) : ui.person ? personHtml(me, ui.person) : startHtml(me);
+    if ((ui.tab === 'use' && !f.use) || (ui.tab === 'smoke' && !f.smoke) || (ui.tab === 'notes' && !f.notes)) ui.tab = 'start';
+    if (ui.tab !== 'notes') { ui.note = null; ui.newNote = null; }
+    const page = ui.tab === 'owe' ? oweHtml(me) : ui.tab === 'use' ? useHtml(me) : ui.tab === 'smoke' ? smokeHtml(me) : ui.tab === 'notes' ? notesHtml(me) : ui.person ? personHtml(me, ui.person) : startHtml(me);
     const owe = iOwe(me).length, v = viewedAccount();
-    const tabs = [['start', ICON.people, T('Start', 'Home'), 0], ['owe', ICON.owe, T('Ich schulde', 'I owe'), owe], f.use && ['use', ICON.use, T('Konsumieren', 'Consume'), 0], f.smoke && ['smoke', ICON.cig, T('Zigaretten', 'Cigarettes'), 0]].filter(Boolean);
+    const tabs = [['start', ICON.people, T('Start', 'Home'), 0], ['owe', ICON.owe, T('Ich schulde', 'I owe'), owe], f.use && ['use', ICON.use, T('Konsumieren', 'Consume'), 0], f.smoke && ['smoke', ICON.cig, T('Zigaretten', 'Cigarettes'), 0], f.notes && ['notes', ICON.note, T('Notizen', 'Notes'), 0]].filter(Boolean);
+    const bar = !(ui.tab === 'notes' && ui.note); // beim Schreiben einer Notiz ohne Leiste
     return `${v ? `<button class="view-banner" data-key="vb" data-a="view-end">${ICON.eye}<span>${T('Admin-Ansicht', 'Admin view')}: <b>${esc(nameOf(v.personId))}</b></span><span class="vb-back">${T('Zurück', 'Back')}</span></button>` : ''}${page}
-    <nav class="tabbar" data-key="tabbar" data-n="${tabs.length}" aria-label="${T('Menü', 'Menu')}">${tabs.map(([k, ico, label, badge]) => `
+    ${bar ? `<nav class="tabbar" data-key="tabbar" data-n="${tabs.length}" aria-label="${T('Menü', 'Menu')}">${tabs.map(([k, ico, label, badge]) => `
       <button class="tab${ui.tab === k ? ' on' : ''}" data-key="t-${k}" data-a="tab" data-k="${k}" aria-current="${ui.tab === k}">${ico}<span>${label}</span>${badge ? `<i class="badge">${badge}</i>` : ''}</button>`).join('')}
-    </nav>`;
+    </nav>` : ''}`;
   }
 
   function startHtml(me) {
@@ -567,7 +698,7 @@
       return `<div class="line todo" data-key="e-${esc(e.id)}"><button class="tick" data-a="settle" data-k="${esc(e.id)}" aria-label="${T('Abhaken', 'Tick off')}"></button><div class="l-txt"><b>${esc(e.text)}</b><small>${dayStr(e.ts)}</small></div></div>`;
     }
     const eg = e.kind === 'loan' ? entryGift(e) : null;
-    const label = eg ? `${fmtQty(e.qty)}× ${esc(eg.emoji)} ${esc(eg.label)}` : T('Geld', 'Money');
+    const label = eg ? `${fmtQty(e.qty)}× ${esc(eg.emoji)} ${esc(eg.label)}` : e.kind === 'money' && e.text === '@bal' ? T('Kontostand aus der alten App', 'Balance from the old app') : T('Geld', 'Money');
     const sub = (e.kind === 'loan' ? (e.to === myPid() ? T('geliehen', 'borrowed') : T('geliehen', 'lent')) + ' · ' : '') + dayStr(e.ts) + (e.orig > e.amount ? ' · ' + T(`${money(e.orig - e.amount)} bezahlt`, `${money(e.orig - e.amount)} paid`) : '');
     return `<div class="line" data-key="e-${esc(e.id)}"><div class="l-txt"><b>${label}</b><small>${sub}</small></div><span class="l-amt">${money(e.amount)}</span><button class="check" data-a="settle" data-k="${esc(e.id)}" aria-label="${T('Bezahlt, abhaken', 'Paid, tick off')}">${ICON.check}</button></div>`;
   }
@@ -712,6 +843,54 @@
     </section>`;
   }
 
+  /* ---------- Reiter 5: Notizen ---------- */
+  const noteParts = (n) => { const lines = String(n.text || '').split('\n'); return { title: lines[0] || '', body: lines.slice(1).join('\n') }; };
+  const noteHead = (n) => { const l = String(n.text || '').split('\n').map((x) => x.trim()).filter(Boolean); return { title: l[0] || T('Neue Notiz', 'New note'), preview: l.slice(1).join(' ') }; };
+  const myNotes = (me) => [...notes.values()].filter((n) => n.by === me || n.shared.includes(me)).sort((a, b) => b.up - a.up);
+  const noteWhen = (ts) => { const k = dayKey(ts), today = dayKey(Date.now()); return k === today ? timeOf(ts) : k === addDays(today, -1) ? T('Gestern', 'Yesterday') : dateShort(k); };
+  function notesHtml(me) {
+    if (ui.note) return noteEditHtml(me);
+    const list = myNotes(me);
+    return `
+    <section class="page notesp" data-key="notes">
+      <div class="topbar"><h1>${T('Notizen', 'Notes')}</h1><div class="tb-r"><button class="icon-btn add" data-a="note-new" aria-label="${T('Neue Notiz', 'New note')}">${ICON.plus}</button><button class="me-btn" data-a="sheet-account" aria-label="${T('Einstellungen', 'Settings')}">${avatar(me, 'sm')}</button></div></div>
+      ${list.length ? `
+      <div class="n-count">${list.length === 1 ? T('1 Notiz', '1 note') : T(`${list.length} Notizen`, `${list.length} notes`)}</div>
+      <div class="card nlist">${list.map((n) => { const h = noteHead(n), own = n.by === me; return `
+        <div class="nrow${ui.swiped === n.id ? ' swiped' : ''}" data-key="n-${esc(n.id)}" data-note="${esc(n.id)}">
+          <button class="nmain" data-a="note-open" data-k="${esc(n.id)}"><b>${esc(h.title)}</b><span><time>${esc(noteWhen(n.up))}</time>${esc(h.preview || T('Kein weiterer Text', 'No additional text'))}</span>${!own ? `<em class="ntag">${esc(T('von', 'from') + ' ' + nameOf(n.by))}</em>` : n.shared.length ? `<em class="ntag">${esc(T('geteilt mit', 'shared with') + ' ' + n.shared.filter((x) => meta.people[x]).map(nameOf).join(', '))}</em>` : ''}</button>
+          <button class="ndel" data-a="note-swipe-del" data-k="${esc(n.id)}">${own ? T('Löschen', 'Delete') : T('Entfernen', 'Remove')}</button>
+        </div>`; }).join('')}</div>
+      <p class="hint">${T('Zum Löschen nach links wischen.', 'Swipe left to delete.')}</p>` : `
+      <div class="empty-big notes-empty">${ICON.note}<p>${T('Noch keine Notizen.', 'No notes yet.')}</p><button class="btn ghost" data-a="note-new">${T('Notiz schreiben', 'Write a note')}</button></div>`}
+    </section>`;
+  }
+  function noteEditHtml(me) {
+    const n = notes.get(ui.note) || (ui.newNote && ui.newNote.id === ui.note ? ui.newNote : null);
+    if (!n) { ui.note = null; return notesHtml(me); }
+    const own = n.by === me, parts = noteParts(n), others = peopleIds().filter((x) => x !== n.by);
+    return `
+    <section class="page note-ed" data-key="note:${esc(n.id)}">
+      <header class="ne-h">
+        <button class="sh-back" data-a="note-close">${ICON.back}<span>${T('Notizen', 'Notes')}</span></button>
+        ${own ? `<button class="icon-btn del${ui.noteDelSure ? ' sure' : ''}" data-a="note-del" aria-label="${T('Notiz löschen', 'Delete note')}">${ui.noteDelSure ? T('Löschen?', 'Delete?') : ICON.trash}</button>` : ''}
+      </header>
+      ${own ? (others.length ? `<div class="ne-share"><span>${T('Teilen mit', 'Share with')}</span>${others.map((x) => `<button class="who sm${n.shared.includes(x) ? ' on' : ''}" data-key="s-${esc(x)}" data-a="note-share" data-k="${esc(x)}" aria-pressed="${n.shared.includes(x)}">${avatar(x, 'xs')}<span>${esc(nameOf(x))}</span></button>`).join('')}</div>` : '') : `<div class="ne-share"><span>${esc(T('Geteilt von', 'Shared by') + ' ' + nameOf(n.by))}</span></div>`}
+      <input id="note-title" class="note-title" data-note="${esc(n.id)}" maxlength="200" enterkeyhint="next" placeholder="${T('Titel', 'Title')}" value="${esc(parts.title)}" aria-label="${T('Titel', 'Title')}">
+      <textarea id="note-body" class="note-body" data-note="${esc(n.id)}" placeholder="${T('Notiz', 'Note')}" aria-label="${T('Notiz', 'Note')}">${esc(parts.body)}</textarea>
+      <p class="ne-meta">${notes.has(n.id) ? esc(T('Bearbeitet', 'Edited') + ' ' + noteWhen(n.up)) : T('Wird gespeichert, sobald du schreibst.', 'Saved as soon as you write.')}</p>
+    </section>`;
+  }
+  function closeNote() {
+    const id = ui.note;
+    if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+    ui.note = null; ui.newNote = null; ui.noteDelSure = false;
+    const n = notes.get(id);
+    if (n) { if (!n.text.trim()) removeNote(id); else if (noteTimers[id]) saveNote(id); }
+    ui.anim = 'back';
+    render();
+  }
+
   /* ---------- Einstellungen der Funktionen ---------- */
   const stepHtml = (a, label, g) => `<div class="mini-step"><button data-a="${a}" data-d="-1"${g ? ` data-g="${esc(g)}"` : ''} aria-label="${T('Weniger', 'Less')}">−</button><b>${esc(label)}</b><button data-a="${a}" data-d="1"${g ? ` data-g="${esc(g)}"` : ''} aria-label="${T('Mehr', 'More')}">+</button></div>`;
   const switchHtml = (a, on, g, label) => `<button class="switch${on ? ' on' : ''}" data-a="${a}"${g ? ` data-g="${esc(g)}"` : ''} role="switch" aria-checked="${!!on}"${label ? ` aria-label="${esc(label)}"` : ''}><i></i></button>`;
@@ -719,13 +898,13 @@
   function featHtml() {
     const f = feat();
     const row = (k, title, desc) => `
-        <div class="row feat"><span class="f-ico ${k}" aria-hidden="true">${k === 'use' ? ICON.use : ICON.cig}</span><span class="f-txt"><b>${title}</b><small>${desc}</small></span>${switchHtml('feat', f[k], '', title).replace('data-a="feat"', `data-a="feat" data-k="${k}"`)}</div>${f[k] ? `
+        <div class="row feat"><span class="f-ico ${k}" aria-hidden="true">${k === 'use' ? ICON.use : k === 'smoke' ? ICON.cig : ICON.note}</span><span class="f-txt"><b>${title}</b><small>${desc}</small></span>${switchHtml('feat', f[k], '', title).replace('data-a="feat"', `data-a="feat" data-k="${k}"`)}</div>${f[k] && k !== 'notes' ? `
         <button class="row nav sub" data-a="open-feat" data-k="${k}"><span>${T('Ziel und Einstellungen', 'Goal and settings')}</span>${ICON.chev}</button>` : ''}`;
     return `
       <div class="sec">${T('Funktionen', 'Features')}</div>
-      <div class="group">${row('use', T('Konsumieren', 'Consume'), T('Was du von deinen Geschenken benutzt, mit Tageszielen.', 'What you use of your gifts, with daily goals.'))}${row('smoke', T('Zigaretten zählen', 'Count cigarettes'), T('Pro Tag mit einem Ziel, das langsam sinkt.', 'Per day, with a goal that slowly goes down.'))}
+      <div class="group">${row('use', T('Konsumieren', 'Consume'), T('Was du von deinen Geschenken benutzt, mit Tageszielen.', 'What you use of your gifts, with daily goals.'))}${row('smoke', T('Zigaretten zählen', 'Count cigarettes'), T('Pro Tag mit einem Ziel, das langsam sinkt.', 'Per day, with a goal that slowly goes down.'))}${row('notes', T('Notizen', 'Notes'), T('Notizen schreiben und auf Wunsch teilen.', 'Write notes and share them if you like.'))}
       </div>
-      <p class="hint">${T('Jede Funktion bekommt unten einen eigenen Reiter. Beide aus: zwei Reiter wie bisher.', 'Each feature gets its own tab at the bottom. Both off: two tabs as before.')}</p>`;
+      <p class="hint">${T('Jede Funktion bekommt unten einen eigenen Reiter. Alle aus: zwei Reiter wie bisher.', 'Each feature gets its own tab at the bottom. All off: two tabs as before.')}</p>`;
   }
   function useSetHtml() {
     const acc = account(), u = trackOf(acc.id).use, keys = useKeys(stockMap(myPid(), acc.id));
@@ -810,6 +989,9 @@
         <button class="row nav" data-a="set-page" data-k="adv"><span>${T('Erweiterte Einstellungen', 'Advanced settings')}</span>${ICON.chev}</button>
         ${adminOn() ? `<button class="row nav" data-a="set-page" data-k="admin"><span>${T('Admin-Bereich', 'Admin area')}</span>${ICON.chev}</button>` : ''}
       </div>
+      ${isAdmin() ? `
+      <div class="group"><button class="row link danger reset${ui.resetSure ? ' sure' : ''}" data-a="reset-all">${ui.resetSure ? T('Wirklich alles zurücksetzen? Nochmal tippen', 'Really reset everything? Tap again') : T('Alles zurücksetzen', 'Reset everything')}</button></div>
+      <p class="hint">${T('Löscht alle Käufe, Leihen, Geld, offenen Sachen und Zähler für alle. Namen, Konten, Passwörter, Fotos, Geschenke, Notizen und Einstellungen bleiben.', 'Deletes all purchases, loans, money, open items and counters for everyone. Names, accounts, passwords, photos, gifts, notes and settings stay.')}</p>` : ''}
       <div class="group">${v ? `<button class="row link" data-a="view-end">${esc(T('Zurück zu', 'Back to') + ' ' + nameOf(realAccount().personId))}</button>` : `<button class="row link danger" data-a="logout">${T('Abmelden', 'Log out')}</button>`}</div>
       <p class="ver">Version ${VERSION}</p>`;
   }
@@ -890,6 +1072,7 @@
   function morph(f, t) {
     for (let i = f.attributes.length - 1; i >= 0; i--) { const n = f.attributes[i].name; if (!t.hasAttribute(n)) f.removeAttribute(n); }
     for (const { name, value } of Array.from(t.attributes)) if (f.getAttribute(name) !== value) f.setAttribute(name, value);
+    if (f.tagName === 'TEXTAREA') { const tv = t.value; if (f !== document.activeElement && f.value !== tv) f.value = tv; return; }
     if (f.tagName === 'INPUT') { // was gerade getippt wird, bleibt stehen; Passwörter haben keinen Wert in der Vorlage
       if (t.hasAttribute('value') && f !== document.activeElement && f.value !== t.getAttribute('value')) f.value = t.getAttribute('value');
       return;
@@ -946,6 +1129,7 @@
     render();
   }
   function openSettings(page) {
+    ui.resetSure = false;
     ui.sheet = 'settings'; ui.page = page; ui.pwOpen = false; ui.pwErr = ''; ui.pwOk = ''; ui.photoSure = false; ui.adminOpen = false; ui.adminErr = ''; ui.picker = null;
     renderSheet();
     const b = document.querySelector('#sheet .sh-body');
@@ -1036,6 +1220,23 @@
   const rebase = (cfg, k, taper) => ({ goal: goalOn(cfg, k), taper: Object.assign({ from: k }, taper) });
   const dropSmoke = (aid, k, ts) => patchTrack(aid, { smoke: { days: { [k]: (trackOf(aid).smoke.days[k] || []).filter((x) => x !== ts) } } });
   const dropUse = (aid, k, t) => patchTrack(aid, { use: { days: { [k]: (trackOf(aid).use.days[k] || []).filter((x) => x.t !== t) } } });
+  // Alles zurücksetzen (nur Admin): alle Einträge und Zählerstände weg; Namen, Konten, Notizen und Einstellungen bleiben
+  function resetAll() {
+    if (!isAdmin()) return;
+    const snapE = all().map((e) => Object.assign({}, e)), snapT = JSON.parse(JSON.stringify(tracks)), ids = [...entries.keys()];
+    entries = new Map();
+    if (mode === 'cloud') ids.forEach((id) => writeEntry(id, () => col.doc(id).delete()));
+    Object.keys(tracks).forEach((aid) => { const t = tracks[aid]; replaceTrack(aid, { smoke: { goal: t.smoke.goal, taper: t.smoke.taper, pack: t.smoke.pack, days: {} }, use: { goals: t.use.goals, add: {}, days: {} } }); });
+    if (mode !== 'cloud') persistLocal();
+    ui.resetSure = false; ui.person = null; ui.tab = 'start';
+    closeSheet();
+    showToast(T('Alles zurückgesetzt. Namen, Konten, Notizen und Einstellungen bleiben.', 'Everything reset. Names, accounts, notes and settings stay.'), () => {
+      snapE.forEach((e) => putEntry(e));
+      Object.keys(snapT).forEach((aid) => replaceTrack(aid, snapT[aid]));
+      render();
+    });
+  }
+  let resetTimer = null, noteDelTimer = null;
   function setLift(v) {
     const acc = account();
     if (!acc || !Number.isFinite(v)) { renderSheet(); return; }
@@ -1101,12 +1302,68 @@
   let photoTimer = null;
   const actions = {
     reload: () => location.reload(),
-    tab: (el) => { const k = ['owe', 'use', 'smoke'].includes(el.dataset.k) ? el.dataset.k : 'start'; if (k === 'start' && ui.tab === 'start') ui.person = null; ui.tab = k; render(); scrollTop(); },
+    tab: (el) => { const k = ['owe', 'use', 'smoke', 'notes'].includes(el.dataset.k) ? el.dataset.k : 'start'; ui.swiped = null; if (k === 'start' && ui.tab === 'start') ui.person = null; ui.tab = k; render(); scrollTop(); },
     'pay-part': (el) => payPart(el.dataset.dr, el.dataset.cr),
+    'reset-all': () => {
+      if (!isAdmin()) return;
+      clearTimeout(resetTimer);
+      if (!ui.resetSure) { ui.resetSure = true; renderSheet(); resetTimer = setTimeout(() => { ui.resetSure = false; renderSheet(); }, 3000); return; }
+      resetAll();
+    },
+    'note-new': () => {
+      const me = myPid();
+      if (!me) return;
+      const now = Date.now();
+      ui.newNote = { id: uid(), by: me, shared: [], text: '', ts: now, up: now };
+      ui.note = ui.newNote.id; ui.noteDelSure = false; ui.swiped = null; ui.anim = 'push';
+      render();
+      const i = $('note-title');
+      if (i) i.focus();
+    },
+    'note-open': (el) => {
+      if (ui.swiped) { ui.swiped = null; render(); return; } // erst das Wischen zurücknehmen
+      ui.note = el.dataset.k; ui.newNote = null; ui.noteDelSure = false; ui.anim = 'push';
+      render();
+    },
+    'note-close': () => closeNote(),
+    'note-del': () => {
+      const n = notes.get(ui.note) || ui.newNote, me = myPid();
+      if (!n || n.by !== me) return;
+      clearTimeout(noteDelTimer);
+      if (!ui.noteDelSure) { ui.noteDelSure = true; render(); noteDelTimer = setTimeout(() => { ui.noteDelSure = false; render(); }, 2500); return; }
+      const copy = Object.assign({}, n, { shared: n.shared.slice() }), saved = notes.has(n.id);
+      ui.noteDelSure = false; ui.note = null; ui.newNote = null; ui.anim = 'back';
+      if (saved) removeNote(n.id);
+      render();
+      if (saved && copy.text.trim()) showToast(T('Notiz gelöscht', 'Note deleted'), () => { notes.set(copy.id, copy); saveNote(copy.id); render(); });
+    },
+    'note-swipe-del': (el) => {
+      const id = el.dataset.k, n = notes.get(id), me = myPid();
+      if (!n || !me) return;
+      ui.swiped = null;
+      const copy = Object.assign({}, n, { shared: n.shared.slice() });
+      if (n.by === me) {
+        removeNote(id);
+        render();
+        showToast(T('Notiz gelöscht', 'Note deleted'), () => { notes.set(id, copy); saveNote(id); render(); });
+      } else { // geteilte Notiz: nur für mich entfernen
+        n.shared = n.shared.filter((x) => x !== me);
+        saveNote(id);
+        render();
+        showToast(T('Notiz entfernt', 'Note removed'), () => { const cur = notes.get(id); if (cur) { cur.shared = [...new Set(cur.shared.concat([me]))]; saveNote(id); } render(); });
+      }
+    },
+    'note-share': (el) => {
+      const n = notes.get(ui.note) || ui.newNote, me = myPid(), x = el.dataset.k;
+      if (!n || n.by !== me || !meta.people[x]) return;
+      n.shared = n.shared.includes(x) ? n.shared.filter((y) => y !== x) : n.shared.concat([x]);
+      if (notes.has(n.id)) saveNote(n.id);
+      render();
+    },
     feat: (el) => {
       const acc = account();
       if (!acc) return;
-      const k = el.dataset.k === 'smoke' ? 'smoke' : 'use', on = !feat()[k], name = k === 'smoke' ? T('Zigaretten zählen', 'Counting cigarettes') : T('Konsumieren', 'Consume');
+      const k = ['smoke', 'notes'].includes(el.dataset.k) ? el.dataset.k : 'use', on = !feat()[k], name = k === 'smoke' ? T('Zigaretten zählen', 'Counting cigarettes') : k === 'notes' ? T('Notizen', 'Notes') : T('Konsumieren', 'Consume');
       if (!on && ui.tab === k) ui.tab = 'start';
       patchMeta({ accounts: { [acc.id]: { feat: { [k]: on } } } });
       showToast(on ? T(`${name} ist an. Unten gibt es jetzt einen eigenen Reiter.`, `${name} is on. There is now a tab for it at the bottom.`) : T(`${name} ist aus.`, `${name} is off.`));
@@ -1195,14 +1452,14 @@
       const same = session.viewAs === aid;
       session.viewAs = aid;
       saveSession();
-      ui.tab = 'start'; ui.person = null; ui.qty = {};
+      ui.tab = 'start'; ui.person = null; ui.qty = {}; ui.note = null; ui.newNote = null;
       syncLang();
       closeSheet();
       if (!same) showToast(T(`Du siehst die App jetzt als ${nameOf(personOf(aid))}.`, `You now see the app as ${nameOf(personOf(aid))}.`));
     },
     'view-end': () => {
       if (session && session.viewAs) { session.viewAs = null; saveSession(); }
-      ui.tab = 'start'; ui.person = null; ui.qty = {};
+      ui.tab = 'start'; ui.person = null; ui.qty = {}; ui.note = null; ui.newNote = null;
       syncLang();
       closeSheet();
       const real = realAccount();
@@ -1277,6 +1534,16 @@
     const t = e.target;
     if (t.id === 'money-in' || t.id === 'todo-in' || t.id === 'reg-name') drafts[t.id] = t.value;
     if (t.dataset && t.dataset.part) drafts['part-' + t.dataset.part] = t.value;
+    if (t.id === 'note-title' || t.id === 'note-body') { // Titel ist die erste Zeile der Notiz
+      const id = t.dataset.note, ti = $('note-title'), bo = $('note-body');
+      const text = ((ti ? ti.value.replace(/\n/g, ' ') : '') + '\n' + (bo ? bo.value : '')).slice(0, 20000);
+      let n = notes.get(id);
+      if (!n && ui.newNote && ui.newNote.id === id) { if (!text.trim()) return; n = ui.newNote; notes.set(id, n); ui.newNote = null; }
+      if (!n) return;
+      n.text = text.trim() ? text : '';
+      n.up = Date.now();
+      queueNote(id);
+    }
     if (t.dataset && t.dataset.uqty) { const n = parseQty(t.value); if (Number.isFinite(n)) ui.useQty[t.dataset.uqty] = n; }
     if (t.dataset && t.dataset.qty) { // Anzahl eintippen: Beträge auf den Knöpfen sofort anpassen
       const n = parseQty(t.value);
@@ -1316,6 +1583,8 @@
     else if (id === 'pw-new2') { e.preventDefault(); savePassword(); }
     else if (id === 'admin-pass') { e.preventDefault(); adminLogin(); }
     else if (t.dataset && t.dataset.part) { e.preventDefault(); const [dr, cr] = t.dataset.part.split(':'); payPart(dr, cr); }
+    else if (id === 'note-title') { e.preventDefault(); const b = $('note-body'); if (b) b.focus(); }
+    else if (id === 'note-body') return; // Zeilenumbruch in der Notiz
     else if (t.tagName === 'INPUT') t.blur();
   });
 
@@ -1351,7 +1620,32 @@
       if (!t || t.clientX - x0 < 80) return;
       if (ui.sheet && ui.page !== 'main') actions['set-page']({ dataset: { k: 'main' } });
       else if (ui.sheet) closeSheet();
+      else if (ui.tab === 'notes' && ui.note) closeNote();
       else if (ui.person && ui.tab === 'start') actions.back();
+    }, { passive: true });
+  })();
+
+  // Notiz in der Liste nach links wischen: „Löschen“ erscheint, ein Tipp löscht (ohne Rückfrage, mit Rückgängig)
+  (() => {
+    let row = null, x0 = 0, y0 = 0, dx = 0, horiz = null;
+    document.addEventListener('touchstart', (e) => {
+      const t = e.touches[0], r = t && e.target.closest ? e.target.closest('.nrow') : null;
+      row = r && e.touches.length === 1 && t.clientX > 24 && !e.target.closest('.ndel') ? r : null;
+      if (row) { x0 = t.clientX; y0 = t.clientY; dx = 0; horiz = null; }
+    }, { passive: true });
+    document.addEventListener('touchmove', (e) => {
+      if (!row) return;
+      const t = e.touches[0];
+      dx = t.clientX - x0;
+      if (horiz === null && (Math.abs(dx) > 8 || Math.abs(t.clientY - y0) > 8)) horiz = Math.abs(dx) > Math.abs(t.clientY - y0);
+      if (horiz) { const base = row.classList.contains('swiped') ? -92 : 0, main = row.querySelector('.nmain'); if (main) main.style.transform = `translateX(${Math.max(-120, Math.min(0, base + dx))}px)`; }
+    }, { passive: true });
+    document.addEventListener('touchend', () => {
+      if (!row) return;
+      const main = row.querySelector('.nmain'), id = row.dataset.note;
+      if (main) main.style.transform = '';
+      if (horiz) { const was = ui.swiped === id; ui.swiped = (was ? dx < 40 : dx < -40) ? id : null; render(); }
+      row = null;
     }, { passive: true });
   })();
 
