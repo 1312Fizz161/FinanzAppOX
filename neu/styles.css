@@ -72,6 +72,7 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 .pc-txt small { font-size: 15px; color: var(--muted); }
 .pcard > svg, .lg-acc > svg { width: 20px; height: 20px; color: var(--faint); }
 .owes { color: var(--orange-text) !important; }
+.iowe { color: #ff8a80 !important; }
 .empty { margin: 0; padding: 24px 12px; color: var(--muted); text-align: center; }
 
 .av { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; border-radius: 50%; color: #fff; font-weight: 650; background-size: cover; background-position: center; box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.14); }
@@ -452,7 +453,7 @@ body.viewing { --vb: 40px; }
 .login {
   position: absolute; inset: 0; overflow-y: auto;
   display: flex; flex-direction: column; gap: 12px;
-  padding: calc(var(--safe-t) + 44px) max(20px, calc((100% - 400px) / 2)) calc(var(--safe-b) + 90px);
+  padding: calc(var(--safe-t) + 44px + var(--vb)) max(20px, calc((100% - 400px) / 2)) calc(var(--safe-b) + 90px);
 }
 .lg-top { margin-bottom: 14px; text-align: center; }
 .lg-logo { width: 76px; height: 76px; margin: 0 auto; border-radius: 22px; display: grid; place-items: center; color: #fff; background: linear-gradient(145deg, #ff6b8a, #ff9f0a); box-shadow: 0 12px 30px rgba(255, 107, 138, 0.3); }
@@ -502,3 +503,37 @@ body.viewing { --vb: 40px; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; }
 }
+
+/* ---------- Synchronisierung ---------- */
+body.nosync { --vb: 40px; }
+body.nosync.viewing { --vb: 80px; }
+.sync-banner {
+  position: fixed; top: 0; left: 0; right: 0; z-index: 26;
+  height: calc(var(--safe-t) + 40px); padding: var(--safe-t) 16px 0;
+  display: flex; align-items: center; justify-content: center; gap: 8px;
+  background: linear-gradient(90deg, #ffb340, #ff9f0a); color: #1c1c1e;
+  font-size: 14px; font-weight: 650; white-space: nowrap; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
+}
+.sync-banner.readonly { background: linear-gradient(90deg, #ff8a7a, #ff6b5e); }
+.sync-banner > span:first-of-type { overflow: hidden; text-overflow: ellipsis; }
+.sync-banner svg { flex: 0 0 auto; width: 18px; height: 18px; }
+.sync-banner .vb-back { background: rgba(0, 0, 0, 0.16); }
+body.nosync .view-banner { top: calc(var(--safe-t) + 40px); height: 40px; padding-top: 0; }
+.nav-r { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.sync-st { font-style: normal; font-size: 15px; color: var(--green); white-space: nowrap; }
+.sync-st.readonly, .sync-st.local { color: var(--orange-text); }
+.sync-card { display: flex; gap: 12px; align-items: flex-start; margin: 6px 0 4px; padding: 14px 16px; border-radius: 18px; background: var(--green-soft); border: 1px solid rgba(48, 209, 88, 0.3); }
+.sync-card.readonly, .sync-card.local { background: var(--orange-soft); border-color: rgba(255, 159, 10, 0.35); }
+.sync-card svg { flex: 0 0 auto; width: 26px; height: 26px; margin-top: 1px; color: var(--green); }
+.sync-card.readonly svg, .sync-card.local svg { color: var(--orange-text); }
+.sync-card b { display: block; margin-bottom: 4px; font-size: 17px; font-weight: 700; }
+.sync-card p { margin: 0; font-size: 15px; line-height: 1.45; color: var(--text); }
+.sync-steps { margin: 0 0 4px; padding: 12px 16px 12px 36px; border-radius: 16px; background: var(--card); font-size: 15px; line-height: 1.45; }
+.sync-steps li + li { margin-top: 8px; }
+.sync-steps li::marker { color: var(--blue-text); font-weight: 700; }
+.upload-card { display: flex; gap: 12px; align-items: flex-start; margin-bottom: 16px; padding: 14px 16px; border-radius: 18px; background: linear-gradient(135deg, rgba(48, 209, 88, 0.2), rgba(10, 132, 255, 0.16)); border: 1px solid rgba(48, 209, 88, 0.3); }
+.upload-card > svg { flex: 0 0 auto; width: 26px; height: 26px; margin-top: 1px; color: var(--green); }
+.upload-card p { margin: 0 0 10px; font-size: 15px; line-height: 1.4; }
+.up-btns { display: flex; flex-wrap: wrap; gap: 8px; }
+.pill.up { background: var(--green); color: #0b2a14; }
+@media (max-width: 380px) { .sync-banner { gap: 6px; padding-left: 12px; padding-right: 12px; font-size: 13px; } }

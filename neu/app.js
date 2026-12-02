@@ -39,6 +39,7 @@
     { id: 'ver-label', de: 'Neu: Unter dem Datum steht jetzt ganz klein die Version.', en: 'New: the version is now shown in small print under the date.' },
     { id: 'umzug', when: (a) => a.mig, de: 'Aus der alten App übernommen: Konten, Namen, Notizen, offene Schulden und Kontostände, Vorrat und Zigaretten. Unter Einstellungen › Funktionen schaltest du Reiter ein und aus.', en: 'Carried over from the old app: accounts, names, notes, open debts and balances, stock and cigarettes. Under Settings › Features you can switch tabs on and off.' },
     { id: 'notizen', de: 'Neu in den Einstellungen unter „Funktionen“: Notizen. Schreib Notizen und teile sie, wenn du willst, mit anderen.', en: 'New in Settings under “Features”: Notes. Write notes and share them with others if you like.' },
+    { id: 'sync', de: 'Neu: Ist ein Handy nicht verbunden oder darf es nur lesen, steht das jetzt ganz oben, und es wird nichts mehr nur scheinbar gespeichert. Unter Einstellungen › Synchronisierung steht, was hilft. Beim Öffnen der App wird sofort aktualisiert, und auf der Startseite steht jetzt auch, was du jemandem schuldest.', en: 'New: if a phone is not connected or may only read, the very top now says so, and nothing looks saved when it isn’t. Settings › Sync says what helps. The app refreshes as soon as you open it, and the start page now also shows what you owe someone.' },
     { id: 'reset', admin: true, de: 'Neu für Admins: In den Einstellungen über „Abmelden“ steht „Alles zurücksetzen“ (zweimal tippen). Es löscht alle Käufe, Leihen, Geld, offenen Sachen und Zähler. Namen, Konten, Notizen und Einstellungen bleiben.', en: 'New for admins: “Reset everything” is in Settings above “Log out” (tap twice). It deletes all purchases, loans, money, open items and counters. Names, accounts, notes and settings stay.' },
     { id: 'view-as-0.8', admin: true, de: 'Neu für Admins: Ganz oben in den Einstellungen steht „Anmelden als“. Ein Tipp auf ein Konto, und du bist sofort dort angemeldet und bleibst Admin. Oben siehst du, als wer du die App gerade siehst; ein Tipp darauf bringt dich zurück.', en: 'New for admins: “Sign in as” is at the very top of Settings. Tap an account and you are signed in there right away, and you stay admin. The bar at the top shows whose app you are seeing; tap it to come back.' }
   ];
@@ -112,6 +113,8 @@
     cig: '<svg viewBox="0 0 24 24"><rect x="2.5" y="13.5" width="16" height="4" rx="1.2"/><path d="M14 13.5v4M21 13.5v4"/><path d="M18.6 10.8c0-1.6 2-1.6 2-3.2s-1.4-2-1.4-3.3"/></svg>',
     plus: '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>',
     undo: '<svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>',
+    warn: '<svg viewBox="0 0 24 24"><path d="M12 3.6L2.6 19.8h18.8z"/><path d="M12 10v4.3M12 17.1v.2"/></svg>',
+    cloud: '<svg viewBox="0 0 24 24"><path d="M7.5 18.5h10a4 4 0 0 0 .6-7.96A6 6 0 0 0 6.6 9.6 4.5 4.5 0 0 0 7.5 18.5z"/><path d="M9.5 13.8l2 2 3.5-3.6"/></svg>',
     note: '<svg viewBox="0 0 24 24"><path d="M14.5 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7.5z"/><path d="M14.5 3v4.5H19M9 12.5h6M9 16.5h4"/></svg>',
     trash: '<svg viewBox="0 0 24 24"><path d="M4 7h16M9.5 7V4.8h5V7M6.5 7l.9 12.2a1.9 1.9 0 0 0 1.9 1.8h5.4a1.9 1.9 0 0 0 1.9-1.8L17.5 7M10 11v6M14 11v6"/></svg>'
   };
@@ -125,9 +128,13 @@
   const trackSeen = {}, trackQ = {};
   let session = readSession();
   let ready = false, mode = 'local', failMsg = '';
+  // Verbindung: 'ok' = gemeinsamer Speicher mit Schreibrecht, 'readonly' = nur lesen, 'local' = nur dieses Gerät
+  let sync = 'ok', localOffer = null, lastRefresh = 0, gen = 0;
+  let preview = false; // Übernahme ging nicht (z. B. nur lesen): der bisherige Stand wird nur angezeigt, bis ihn jemand übernimmt
+  const firstSnaps = { entries: false, notes: false, tracks: false };
   let db = null, metaRef = null, col = null, cloudUid = null, migrating = false;
   const drafts = {}; // Eingaben, die beim Neuzeichnen erhalten bleiben
-  const ui = { tab: 'start', person: null, sheet: null, qty: {}, anim: null, pwOpen: false, pwErr: '', pwOk: '', photoSure: false, loginPick: null, loginMode: 'login', loginErr: '', slow: false, page: 'main', adminOpen: false, adminErr: '', picker: null, pickGroup: 0, useQty: {}, note: null, newNote: null, noteDelSure: false, swiped: null, resetSure: false };
+  const ui = { tab: 'start', person: null, sheet: null, qty: {}, anim: null, pwOpen: false, pwErr: '', pwOk: '', photoSure: false, loginPick: null, loginMode: 'login', loginErr: '', slow: false, page: 'main', adminOpen: false, adminErr: '', picker: null, pickGroup: 0, useQty: {}, note: null, newNote: null, noteDelSure: false, swiped: null, resetSure: false, uploadSure: false, newsHidden: false };
 
   // Eigenes Konto der Anmeldung; im Admin-Modus kann man die App wie ein anderes Konto sehen („Anmelden als“, wie bisher)
   const realAccount = () => (session && meta && meta.accounts[session.accountId] ? Object.assign({ id: session.accountId }, meta.accounts[session.accountId]) : null);
@@ -372,7 +379,7 @@
     const d = Math.floor(h / 24);
     return T(`Letzte vor ${d} ${d === 1 ? 'Tag' : 'Tagen'}`, `Last one ${d} ${d === 1 ? 'day' : 'days'} ago`);
   }
-  const visibleNews = (acc) => (isViewing() || !acc ? [] : NEWS.filter((n) => !(acc.seen || []).includes(n.id) && (!n.admin || isAdmin()) && (!n.when || n.when(acc))));
+  const visibleNews = (acc) => (isViewing() || !acc ? [] : ui.newsHidden ? [] : NEWS.filter((n) => !(acc.seen || []).includes(n.id) && (!n.admin || isAdmin()) && (!n.when || n.when(acc))));
 
   /* ---------- Anmeldung ---------- */
   function readSession() {
@@ -418,11 +425,15 @@
     render();
   }
   async function connect() {
-    if (!(window.claude && window.claude.use)) { startLocal(); return; }
+    if (!(window.claude && window.claude.use)) { sync = 'local'; startLocal(); return; }
     let d = null;
     try { d = await window.claude.use('db'); } catch { d = null; }
-    if (!d) { startLocal(); return; }
-    try { const u = await window.claude.use('user'); cloudUid = u ? await u.id() : null; } catch { cloudUid = null; }
+    if (!d) { sync = 'local'; startLocal(); return; } // nicht auf claude.ai angemeldet oder nicht freigegeben: nur dieses Gerät
+    let u = null;
+    try { u = await window.claude.use('user'); } catch { u = null; }
+    try { cloudUid = u ? await u.id() : null; } catch { cloudUid = null; }
+    // Darf dieses Konto schreiben? false = nur lesen; null = unbekannt (dann entscheidet ein abgelehnter Schreibvorgang)
+    try { if (u && typeof u.can === 'function' && (await u.can('data.write')) === false) sync = 'readonly'; } catch { /* unbekannt */ }
     db = d; mode = 'cloud';
     metaRef = db.doc(META);
     col = db.collection(ENTRIES);
@@ -430,7 +441,7 @@
     if (session && session.keep !== false) saveSession(); // Kopie der Anmeldung aktuell halten
     metaRef.onSnapshot(async (snap) => {
       if (!snap.exists) {
-        if ((snap.metadata && snap.metadata.fromCache) || migrating) return;
+        if ((snap.metadata && snap.metadata.fromCache) || migrating || (preview && sync === 'readonly')) return;
         migrating = true; // erster Start: aus dem bisherigen Stand übernehmen (app/state wird nur gelesen)
         try {
           // Nur ein Gerät übernimmt: kurze Sperre auf einem eigenen Dokument, danach nochmal nachsehen
@@ -449,66 +460,178 @@
                 for (const n of mg.notes) { const data = Object.assign({}, n); delete data.id; await db.doc(NOTES + '/' + n.id).set(data); }
                 await metaRef.set(mg.meta);
               }
-            } catch { meta = normalizeMeta(mg.meta); ready = true; render(); }
+            } catch (err) {
+              // Übernahme ging nicht: den bisherigen Stand nur zum Ansehen zeigen (Schulden, Vorrat, Notizen)
+              meta = normalizeMeta(mg.meta); ready = true; preview = true;
+              entries = new Map(mg.entries.map((e) => [e.id, normEntry(e.id, e)]).filter(([, e]) => e));
+              tracks = {}; Object.keys(mg.tracks).forEach((aid) => { tracks[aid] = normTrack(mg.tracks[aid]); });
+              notes = new Map(mg.notes.map((n) => [n.id, normNote(n.id, n)]).filter(([, n]) => n));
+              if (isRefusal(err)) sync = 'readonly';
+              render();
+            }
           }
         } finally { migrating = false; }
         return;
       }
-      meta = normalizeMeta(metaPending ? deepMerge(snap.data(), metaPending) : snap.data());
-      ready = true;
-      if (session && !meta.accounts[session.accountId]) { session = null; saveSession(); }
-      syncLang();
-      render();
+      gen++;
+      applyMeta(snap);
     }, () => { failMsg = T('Keine Verbindung zum Online-Speicher.', 'No connection to the online storage.'); render(); });
-    col.onSnapshot((snap) => {
-      entries = new Map(snap.docs.filter((x) => x.exists).map((x) => [x.id, normEntry(x.id, x.data())]).filter(([, e]) => e));
-      render();
-    }, () => {});
-    db.collection(NOTES).onSnapshot((snap) => { // Notizen; was gerade getippt und noch nicht gespeichert ist, bleibt
-      const next = new Map();
-      snap.docs.forEach((x) => { if (!x.exists) return; const n = normNote(x.id, x.data()); if (n) next.set(x.id, n); });
-      notePend.forEach((id) => { if (notes.has(id)) next.set(id, notes.get(id)); else next.delete(id); });
-      notes = next;
-      render();
-    }, () => {});
-    db.collection(TRACK).onSnapshot((snap) => { // Zähler je Konto (Zigaretten, Konsumieren)
-      snap.docs.forEach((x) => {
-        if (!x.exists) return;
-        const q = trackQ[x.id];
-        if (q && q.full) return; // gleich wird ganz ersetzt (Zurücksetzen)
-        tracks[x.id] = normTrack(q && q.pending ? deepMerge(x.data(), q.pending) : x.data());
-        trackSeen[x.id] = true;
-      });
-      render();
-    }, () => {});
+    col.onSnapshot((snap) => { gen++; applyEntries(snap); }, () => {});
+    db.collection(NOTES).onSnapshot((snap) => { gen++; applyNotes(snap); }, () => {});
+    db.collection(TRACK).onSnapshot((snap) => { gen++; applyTracks(snap, false); }, () => {});
+  }
+  function applyMeta(snap) {
+    if (preview) { preview = false; setTimeout(() => refreshNow('force'), 0); } // inzwischen übernommen: richtige Daten laden
+    meta = normalizeMeta(metaPending ? deepMerge(snap.data(), metaPending) : snap.data());
+    ready = true;
+    if (session && !meta.accounts[session.accountId]) { session = null; saveSession(); }
+    syncLang();
+    checkLocalOffer();
+    render();
+  }
+  function applyEntries(snap) { // eigene Schreibvorgänge, die noch laufen, bleiben sichtbar
+    if (preview) return;
+    const next = new Map(snap.docs.filter((x) => x.exists).map((x) => [x.id, normEntry(x.id, x.data())]).filter(([, e]) => e));
+    entryPend.forEach((n, id) => { if (entries.has(id)) next.set(id, entries.get(id)); else next.delete(id); });
+    entries = next;
+    if (!(snap.metadata && snap.metadata.fromCache)) firstSnaps.entries = true;
+    checkLocalOffer();
+    render();
+  }
+  function applyNotes(snap) { // was gerade getippt und noch nicht gespeichert ist, bleibt
+    if (preview) return;
+    const next = new Map();
+    snap.docs.forEach((x) => { if (!x.exists) return; const n = normNote(x.id, x.data()); if (n) next.set(x.id, n); });
+    notePend.forEach((id) => { if (notes.has(id)) next.set(id, notes.get(id)); else next.delete(id); });
+    notes = next;
+    if (!(snap.metadata && snap.metadata.fromCache)) firstSnaps.notes = true;
+    checkLocalOffer();
+    render();
+  }
+  function applyTracks(snap, fromGet) {
+    if (preview) return;
+    snap.docs.forEach((x) => {
+      if (!x.exists) return;
+      const q = trackQ[x.id];
+      if (q && (q.full || (fromGet && q.busy))) return; // gleich wird ganz ersetzt oder ein Schreibvorgang läuft
+      tracks[x.id] = normTrack(q && q.pending ? deepMerge(x.data(), q.pending) : x.data());
+      trackSeen[x.id] = true;
+    });
+    if (!(snap.metadata && snap.metadata.fromCache)) firstSnaps.tracks = true;
+    checkLocalOffer();
+    render();
+  }
+  // Sofort aktualisieren (beim Zurückkehren in die App und mit „Jetzt aktualisieren“): einmal alles lesen.
+  // how: 'manual' = mit Rückmeldung, 'force' = still, aber ohne Wartezeit (nach einem Fehler), sonst höchstens alle 4 s
+  async function refreshNow(how) {
+    const manual = how === 'manual';
+    if (mode !== 'cloud' || !db || !metaRef || !ready) { if (manual) showToast(T('Nicht verbunden.', 'Not connected.')); return; }
+    if (!how && Date.now() - lastRefresh < 4000) return;
+    lastRefresh = Date.now();
+    const g = gen;
+    try {
+      const [m, e, t, n] = await Promise.all([metaRef.get(), col.get(), db.collection(TRACK).get(), db.collection(NOTES).get()]);
+      if (g === gen) { // sonst ist schon Neueres da
+        if (m.exists && !metaBusy && !metaPending) applyMeta(m);
+        applyEntries(e); applyTracks(t, true); applyNotes(n);
+      }
+      if (manual) showToast(T('Aktualisiert', 'Updated'));
+    } catch { if (manual) showToast(T('Gerade keine Verbindung. Bitte gleich nochmal versuchen.', 'No connection right now. Please try again in a moment.')); }
+  }
+  // Was ohne Verbindung auf diesem Gerät gespeichert wurde und im gemeinsamen Speicher fehlt
+  function checkLocalOffer() {
+    if (localOffer !== null || mode !== 'cloud' || sync !== 'ok' || !meta || !firstSnaps.entries || !firstSnaps.notes || !firstSnaps.tracks) return;
+    localOffer = false;
+    let saved = null;
+    try { saved = JSON.parse(ls.get(LOCAL) || 'null'); } catch { saved = null; }
+    if (!saved) return;
+    const has = (x) => !!meta.people[x];
+    const es = (Array.isArray(saved.entries) ? saved.entries : []).map((e) => e && normEntry(e.id, e)).filter((e) => e && !e.mig && !String(e.id).startsWith('m-') && !entries.has(e.id) && has(e.from) && has(e.to));
+    const ns = (Array.isArray(saved.notes) ? saved.notes : []).map((n) => n && normNote(n.id, n)).filter((n) => n && !String(n.id).startsWith('m-') && !notes.has(n.id) && has(n.by) && n.text.trim());
+    const ts = {};
+    let tn = 0, oldTr = {};
+    try { const mg = migrateOld(readOldLocal()); oldTr = mg && isObj(mg.tracks) ? mg.tracks : {}; } catch { oldTr = {}; }
+    Object.keys(isObj(saved.tracks) ? saved.tracks : {}).forEach((aid) => {
+      if (!meta.accounts[aid]) return;
+      const lt = normTrack(saved.tracks[aid]), ct = trackOf(aid), sd = {}, ud = {}, ot = normTrack(oldTr[aid] || null);
+      Object.keys(lt.smoke.days).forEach((k) => { const have = new Set((ct.smoke.days[k] || []).concat(ot.smoke.days[k] || [])), extra = lt.smoke.days[k].filter((x) => !have.has(x)); if (extra.length) { sd[k] = (ct.smoke.days[k] || []).concat(extra).sort((a, b) => a - b); tn += extra.length; } });
+      Object.keys(lt.use.days).forEach((k) => { const have = new Set((ct.use.days[k] || []).map((x) => x.t)), extra = lt.use.days[k].filter((x) => !have.has(x.t)); if (extra.length) { ud[k] = (ct.use.days[k] || []).concat(extra).sort((a, b) => a.t - b.t); tn += extra.length; } });
+      if (Object.keys(sd).length || Object.keys(ud).length) ts[aid] = { smoke: { days: sd }, use: { days: ud } };
+    });
+    if (es.length || ns.length || tn) localOffer = { entries: es, notes: ns, tracks: ts, count: es.length + ns.length + tn };
   }
   const failSave = () => showToast(T('Das konnte gerade nicht gespeichert werden.', 'That could not be saved right now.'));
+  const canWrite = () => sync !== 'readonly';
+  const blocked = () => { showToast(T('Auf diesem Gerät wird nichts gespeichert (nur lesen). Tippe oben auf den Hinweis.', 'Nothing is saved on this device (read only). Tap the notice at the top.')); return false; };
+  const isRefusal = (err) => !!err && ['invalid_argument', 'not_granted', 'revoked'].includes(err.code);
+  function markReadonly() {
+    if (sync === 'readonly') return;
+    sync = 'readonly';
+    render();
+    showToast(T('Dieses claude.ai-Konto darf hier nichts speichern. Tippe oben auf den Hinweis.', 'This claude.ai account may not save anything here. Tap the notice at the top.'));
+  }
+  function writeFailed(err) {
+    if (isRefusal(err)) return markReadonly();
+    if (err && err.code === 'quota_exceeded') return showToast(T('Der gemeinsame Speicher ist voll. Bitte alte Einträge löschen.', 'The shared storage is full. Please delete old entries.'));
+    showToast(T('Nicht gespeichert: gerade keine Verbindung. Bitte nochmal versuchen.', 'Not saved: no connection right now. Please try again.'));
+  }
+  // Antwortet der Speicher gerade nicht, einmal kurz später nochmal versuchen
+  const tryTwice = (fn) => Promise.resolve().then(fn).catch((err) => (isRefusal(err) || (err && err.code === 'quota_exceeded') ? Promise.reject(err) : new Promise((r) => setTimeout(r, 400 + Math.random() * 600)).then(fn)));
   // Immer nur ein Schreibvorgang je Dokument: Änderungen, die währenddessen kommen, werden gesammelt und danach in einem Rutsch geschrieben
   let metaPending = null, metaBusy = false;
   async function flushMeta() {
+    let failed = false;
     metaBusy = true;
     while (metaPending) {
       const p = metaPending;
       metaPending = null;
-      try { await metaRef.update(Object.assign({}, p, { ts: Date.now() })); } catch { failSave(); }
+      try { await tryTwice(() => metaRef.update(Object.assign({}, p, { ts: Date.now() }))); } catch (err) { writeFailed(err); metaPending = null; failed = true; }
     }
     metaBusy = false;
+    if (failed) refreshNow('force'); // zurück auf den gespeicherten Stand
   }
   function patchMeta(patch) {
+    if (!canWrite()) { blocked(); render(); return false; }
+    gen++;
     meta = normalizeMeta(deepMerge(meta, patch));
     meta.ts = Date.now();
     if (mode === 'cloud') { metaPending = metaPending ? deepMerge(metaPending, patch) : patch; if (!metaBusy) flushMeta(); } else persistLocal();
     render();
   }
   const chains = {};
-  const writeEntry = (id, fn) => { chains[id] = (chains[id] || Promise.resolve()).then(fn).catch(failSave); };
+  const entryPend = new Map(); // Einträge mit laufenden Schreibvorgängen (Anzahl)
+  const writeEntry = (id, fn, mine, prev) => {
+    gen++;
+    entryPend.set(id, (entryPend.get(id) || 0) + 1);
+    chains[id] = (chains[id] || Promise.resolve()).then(() => tryTwice(fn)).then(() => true, (err) => { writeFailed(err); return false; })
+      .then((ok) => {
+        const n = (entryPend.get(id) || 1) - 1;
+        if (n > 0) entryPend.set(id, n); else entryPend.delete(id);
+        if (!ok) return restoreEntry(id, mine, prev);
+      });
+  };
+  // Nicht gespeichert: den Eintrag so zeigen, wie er wirklich gespeichert ist (laufen noch weitere Schreibvorgänge, entscheiden die)
+  function restoreEntry(id, mine, prev) {
+    if (entryPend.has(id)) return;
+    const local = () => { if (entries.get(id) === mine) { if (prev) entries.set(id, prev); else entries.delete(id); } };
+    return col.doc(id).get().then((x) => {
+      if (entryPend.has(id)) return;
+      const n = x.exists ? normEntry(id, x.data()) : null;
+      if (n) entries.set(id, n); else entries.delete(id);
+    }, local).then(render);
+  }
   function putEntry(e) {
+    if (!canWrite()) return blocked();
+    const prev = entries.get(e.id);
     entries.set(e.id, e);
-    if (mode === 'cloud') { const data = Object.assign({}, e); delete data.id; writeEntry(e.id, () => col.doc(e.id).set(data)); } else persistLocal();
+    if (mode === 'cloud') { const data = Object.assign({}, e); delete data.id; writeEntry(e.id, () => col.doc(e.id).set(data), e, prev); } else persistLocal();
     render();
+    return true;
   }
   // Zähler schreiben: wie bei ge/meta immer nur ein Schreibvorgang je Dokument
   function patchTrack(aid, patch) {
+    if (!canWrite()) { blocked(); render(); return false; }
+    gen++;
     tracks[aid] = normTrack(deepMerge(trackOf(aid), patch));
     if (mode === 'cloud') {
       const q = trackQ[aid] || (trackQ[aid] = { pending: null, busy: false });
@@ -524,14 +647,17 @@
       const full = q.full || !trackSeen[aid], p = q.pending;
       q.pending = null; q.full = false;
       try {
-        if (full) { await ref.set(Object.assign({ acc: aid }, trackOf(aid))); trackSeen[aid] = true; }
-        else await ref.update(p);
-      } catch { failSave(); }
+        if (full) { await tryTwice(() => ref.set(Object.assign({ acc: aid }, trackOf(aid)))); trackSeen[aid] = true; }
+        else await tryTwice(() => ref.update(p));
+      } catch (err) { writeFailed(err); q.pending = null; q.full = false; q.failed = true; }
     }
     q.busy = false;
+    if (q.failed) { q.failed = false; refreshNow('force'); }
   }
   // Zähler eines Kontos ganz ersetzen (beim Zurücksetzen und Rückgängig)
   function replaceTrack(aid, data) {
+    if (!canWrite()) return blocked();
+    gen++;
     tracks[aid] = normTrack(data);
     if (mode !== 'cloud') { persistLocal(); return; }
     const q = trackQ[aid] || (trackQ[aid] = { pending: null, busy: false });
@@ -539,27 +665,32 @@
     if (!q.busy) flushTrack(aid);
   }
   // Notizen: nach dem Tippen kurz warten, dann speichern; immer nur ein Schreibvorgang je Notiz
-  const writeNote = (id, fn) => { notePend.add(id); noteChains[id] = (noteChains[id] || Promise.resolve()).then(fn).catch(failSave).then(() => { if (!noteTimers[id]) notePend.delete(id); }); };
+  const writeNote = (id, fn) => { gen++; notePend.add(id); noteChains[id] = (noteChains[id] || Promise.resolve()).then(() => tryTwice(fn)).catch((err) => { writeFailed(err); notePend.delete(id); refreshNow('force'); }).then(() => { if (!noteTimers[id]) notePend.delete(id); }); };
   function saveNote(id) {
     clearTimeout(noteTimers[id]); noteTimers[id] = null;
+    if (!canWrite()) { notePend.delete(id); return blocked(); }
     const n = notes.get(id);
     if (!n) return;
     if (mode === 'cloud') { const data = { by: n.by, shared: n.shared.slice(), text: n.text, ts: n.ts, up: n.up }; writeNote(id, () => db.doc(NOTES + '/' + id).set(data)); } else persistLocal();
   }
   function queueNote(id) { notePend.add(id); clearTimeout(noteTimers[id]); noteTimers[id] = setTimeout(() => saveNote(id), 600); }
   function removeNote(id) {
+    if (!canWrite()) return blocked();
     clearTimeout(noteTimers[id]); noteTimers[id] = null;
     notes.delete(id);
     if (mode === 'cloud') writeNote(id, () => db.doc(NOTES + '/' + id).delete()); else persistLocal();
   }
   function dropEntry(id) {
+    if (!canWrite()) return blocked();
+    const prev = entries.get(id);
     entries.delete(id);
-    if (mode === 'cloud') writeEntry(id, () => col.doc(id).delete()); else persistLocal();
+    if (mode === 'cloud') writeEntry(id, () => col.doc(id).delete(), undefined, prev); else persistLocal();
     render();
+    return true;
   }
   function syncLang() {
     const a = account();
-    if (a && a.lang !== lang) { lang = a.lang; ls.set(LKEY, lang); document.documentElement.lang = lang; }
+    if (a && a.lang !== lang && !ui.langLocal) { lang = a.lang; ls.set(LKEY, lang); document.documentElement.lang = lang; }
   }
 
   /* ---------- Darstellung ---------- */
@@ -643,14 +774,18 @@
       ${news.length ? `
       <div class="news" data-key="news">${news.map((n) => `<p>${esc(T(n.de, n.en))}</p>`).join('')}
         <button class="pill" data-a="news-ok">${T('Verstanden', 'Got it')}</button></div>` : ''}
+      ${localOffer && localOffer.count && sync === 'ok' ? `
+      <div class="upload-card" data-key="up">${ICON.cloud}<div><p>${esc(localOffer.count === 1 ? T('Auf diesem Gerät ist 1 Eintrag gespeichert, den die anderen noch nicht sehen (ohne Verbindung eingetragen).', 'This device has 1 entry the others can’t see yet (entered without a connection).') : T(`Auf diesem Gerät sind ${localOffer.count} Einträge gespeichert, die die anderen noch nicht sehen (ohne Verbindung eingetragen).`, `This device has ${localOffer.count} entries the others can’t see yet (entered without a connection).`))}</p>
+        <div class="up-btns"><button class="pill up" data-a="upload-local">${T('Hochladen', 'Upload')}</button><button class="pill danger${ui.uploadSure ? ' sure' : ''}" data-a="upload-drop">${ui.uploadSure ? T('Wirklich verwerfen?', 'Really discard?') : T('Verwerfen', 'Discard')}</button></div></div></div>` : ''}
       <div class="people">${others.length ? others.map((pid) => {
-        const owes = sumOf(owedItems(pid, me)), todos = todosOf(pid, me).length;
+        const owes = sumOf(owedItems(pid, me)), mine = sumOf(owedItems(me, pid)), todos = todosOf(pid, me).length;
         const parts = [];
-        if (owes > 0) parts.push(T(`schuldet dir ${money(owes)}`, `owes you ${money(owes)}`));
-        if (todos) parts.push(T(`${todos} offen`, `${todos} open`));
+        if (owes > 0) parts.push(['owes', T(`schuldet dir ${money(owes)}`, `owes you ${money(owes)}`)]);
+        if (mine > 0) parts.push(['iowe', T(`du schuldest ${money(mine)}`, `you owe ${money(mine)}`)]);
+        if (todos) parts.push(['', T(`${todos} offen`, `${todos} open`)]);
         return `
         <button class="pcard" data-key="p-${esc(pid)}" data-a="open-person" data-k="${esc(pid)}">${avatar(pid, 'lg')}
-          <span class="pc-txt"><b>${esc(nameOf(pid))}</b><small class="${owes > 0 ? 'owes' : ''}">${esc(parts.join(' · ') || T('Nichts offen', 'Nothing open'))}</small></span>${ICON.chev}
+          <span class="pc-txt"><b>${esc(nameOf(pid))}</b><small>${parts.length ? parts.map(([c, t]) => `<span class="${c}">${esc(t)}</span>`).join(' · ') : esc(T('Nichts offen', 'Nothing open'))}</small></span>${ICON.chev}
         </button>`;
       }).join('') : `<p class="empty">${T('Noch keine anderen Personen. Sie erscheinen hier, sobald sie ein Konto haben.', 'No other people yet. They appear here once they have an account.')}</p>`}</div>
     </section>`;
@@ -876,8 +1011,8 @@
         ${own ? `<button class="icon-btn del${ui.noteDelSure ? ' sure' : ''}" data-a="note-del" aria-label="${T('Notiz löschen', 'Delete note')}">${ui.noteDelSure ? T('Löschen?', 'Delete?') : ICON.trash}</button>` : ''}
       </header>
       ${own ? (others.length ? `<div class="ne-share"><span>${T('Teilen mit', 'Share with')}</span>${others.map((x) => `<button class="who sm${n.shared.includes(x) ? ' on' : ''}" data-key="s-${esc(x)}" data-a="note-share" data-k="${esc(x)}" aria-pressed="${n.shared.includes(x)}">${avatar(x, 'xs')}<span>${esc(nameOf(x))}</span></button>`).join('')}</div>` : '') : `<div class="ne-share"><span>${esc(T('Geteilt von', 'Shared by') + ' ' + nameOf(n.by))}</span></div>`}
-      <input id="note-title" class="note-title" data-note="${esc(n.id)}" maxlength="200" enterkeyhint="next" placeholder="${T('Titel', 'Title')}" value="${esc(parts.title)}" aria-label="${T('Titel', 'Title')}">
-      <textarea id="note-body" class="note-body" data-note="${esc(n.id)}" placeholder="${T('Notiz', 'Note')}" aria-label="${T('Notiz', 'Note')}">${esc(parts.body)}</textarea>
+      <input id="note-title" class="note-title" data-note="${esc(n.id)}"${canWrite() ? '' : ' readonly'} maxlength="200" enterkeyhint="next" placeholder="${T('Titel', 'Title')}" value="${esc(parts.title)}" aria-label="${T('Titel', 'Title')}">
+      <textarea id="note-body" class="note-body" data-note="${esc(n.id)}"${canWrite() ? '' : ' readonly'} placeholder="${T('Notiz', 'Note')}" aria-label="${T('Notiz', 'Note')}">${esc(parts.body)}</textarea>
       <p class="ne-meta">${notes.has(n.id) ? esc(T('Bearbeitet', 'Edited') + ' ' + noteWhen(n.up)) : T('Wird gespeichert, sobald du schreibst.', 'Saved as soon as you write.')}</p>
     </section>`;
   }
@@ -889,6 +1024,25 @@
     if (n) { if (!n.text.trim()) removeNote(id); else if (noteTimers[id]) saveNote(id); }
     ui.anim = 'back';
     render();
+  }
+
+  // Erklärung zur Synchronisierung: was los ist und was hilft
+  function syncSetHtml() {
+    const ok = sync === 'ok', ro = sync === 'readonly';
+    const title = ok ? T('Verbunden', 'Connected') : ro ? T('Nur lesen', 'Read only') : T('Nicht verbunden', 'Not connected');
+    const text = ok
+      ? T('Alles wird über claude.ai gespeichert und auf allen Handys angezeigt. Neues erscheint meist sofort, spätestens nach etwa 30 Sekunden oder wenn du die App wieder öffnest.', 'Everything is saved via claude.ai and shown on every phone. New things usually appear right away, at the latest after about 30 seconds or when you open the app again.')
+      : ro
+        ? T('Du bist mit einem claude.ai-Konto angemeldet, das diese App nur ansehen darf. Darum wird auf diesem Handy nichts gespeichert, und die anderen sehen hier nichts Neues von dir.', 'You are signed in with a claude.ai account that may only view this app. So nothing is saved on this phone, and the others see nothing new from you.')
+        : T('Diese Seite hat gerade keinen Zugang zum gemeinsamen Speicher. Das passiert, wenn du auf claude.ai nicht angemeldet bist oder die Seite nicht in der Claude-App bzw. auf claude.ai geöffnet ist. Was du jetzt einträgst, bleibt nur auf diesem Gerät.', 'This page has no access to the shared storage right now. That happens when you are not signed in to claude.ai or the page is not opened in the Claude app or on claude.ai. What you enter now stays on this device only.');
+    const steps = ok ? [] : ro
+      ? [T('Auf diesem Handy mit dem claude.ai-Konto anmelden, dem die App gehört, und neu laden.', 'On this phone, sign in with the claude.ai account that owns the app, and reload.'),
+        T('Oder der Besitzer lädt dein claude.ai-Konto beim Teilen der App per E-Mail als Editor ein und schaltet das Teilen per Link aus. Solange die App auch per Link geteilt ist, dürfen eingeladene Konten nur lesen.', 'Or the owner invites your claude.ai account by email as an Editor when sharing the app, and turns off sharing by link. While the app is also shared by link, invited accounts can only view.')]
+      : [T('In der Claude-App oder auf claude.ai anmelden.', 'Sign in in the Claude app or on claude.ai.'), T('Die App dort über deinen Link öffnen und neu laden.', 'Open the app there via your link and reload.'), T('Was auf diesem Gerät gespeichert ist, kannst du danach auf der Startseite hochladen.', 'Afterwards you can upload what is saved on this device from the start page.')];
+    return `
+      <div class="sync-card ${sync}">${ok ? ICON.cloud : ICON.warn}<div><b>${title}</b><p>${esc(text)}</p></div></div>
+      ${steps.length ? `<div class="sec">${T('So klappt es', 'How to fix it')}</div><ol class="sync-steps">${steps.map((x) => `<li>${esc(x)}</li>`).join('')}</ol>` : ''}
+      <div class="group">${ok ? `<button class="row link" data-a="sync-now">${T('Jetzt aktualisieren', 'Refresh now')}</button>` : `<button class="row link" data-a="reload">${T('Neu laden', 'Reload')}</button>`}</div>`;
   }
 
   /* ---------- Einstellungen der Funktionen ---------- */
@@ -943,14 +1097,14 @@
 
   /* ---------- Einstellungen (Fenster von unten): Start, Erweitert, Admin ---------- */
   function settingsHtml() {
-    const page = ['adv', 'use', 'smoke'].includes(ui.page) || (ui.page === 'admin' && adminOn()) ? ui.page : 'main';
-    const title = { adv: T('Erweiterte Einstellungen', 'Advanced settings'), admin: 'Admin', use: T('Konsumieren', 'Consume'), smoke: T('Zigaretten', 'Cigarettes') }[page] || T('Einstellungen', 'Settings');
+    const page = ['adv', 'use', 'smoke', 'sync'].includes(ui.page) || (ui.page === 'admin' && adminOn()) ? ui.page : 'main';
+    const title = { adv: T('Erweiterte Einstellungen', 'Advanced settings'), admin: 'Admin', use: T('Konsumieren', 'Consume'), smoke: T('Zigaretten', 'Cigarettes'), sync: T('Synchronisierung', 'Sync') }[page] || T('Einstellungen', 'Settings');
     return `
     <div class="grab"></div>
     <div class="sh-head">${page === 'main' ? `<h2>${title}</h2>` : `<button class="sh-back" data-a="set-page" data-k="main">${ICON.back}<span>${T('Einstellungen', 'Settings')}</span></button>`}<button class="done" data-a="sheet-close">${T('Fertig', 'Done')}</button></div>
     <div class="sh-body" data-key="sh-${page}">
       ${page === 'main' ? '' : `<h2 class="sh-title">${title}</h2>`}
-      ${page === 'adv' ? advHtml() : page === 'admin' ? adminHtml() : page === 'use' ? useSetHtml() : page === 'smoke' ? smokeSetHtml() : mainSetHtml()}
+      ${page === 'adv' ? advHtml() : page === 'admin' ? adminHtml() : page === 'use' ? useSetHtml() : page === 'smoke' ? smokeSetHtml() : page === 'sync' ? syncSetHtml() : mainSetHtml()}
     </div>`;
   }
   // „Anmelden als“: alle Konten, das gerade gezeigte ist markiert; ein Tipp wechselt sofort (nur im Admin-Modus)
@@ -986,6 +1140,7 @@
       </div>
       ${featHtml()}
       <div class="group">
+        <button class="row nav" data-a="set-page" data-k="sync"><span>${T('Synchronisierung', 'Sync')}</span><span class="nav-r"><em class="sync-st ${sync}">${syncLabel()}</em>${ICON.chev}</span></button>
         <button class="row nav" data-a="set-page" data-k="adv"><span>${T('Erweiterte Einstellungen', 'Advanced settings')}</span>${ICON.chev}</button>
         ${adminOn() ? `<button class="row nav" data-a="set-page" data-k="admin"><span>${T('Admin-Bereich', 'Admin area')}</span>${ICON.chev}</button>` : ''}
       </div>
@@ -1103,7 +1258,7 @@
   function patch(el, html) { tpl.innerHTML = html.replace(/>\s+</g, '><').trim(); morphKids(el, tpl.content); }
   function render() {
     const root = $('root'), before = root.querySelector('.page');
-    patch(root, !ready ? loadingHtml() : !myPid() ? loginHtml() : appHtml());
+    patch(root, syncBannerHtml() + (!ready ? loadingHtml() : !myPid() ? loginHtml() : appHtml()));
     const page = root.querySelector('.page');
     if (page && page !== before && ui.anim && page.animate) {
       page.animate(ui.anim === 'push'
@@ -1114,6 +1269,12 @@
     renderSheet();
     document.documentElement.style.setProperty('--lift', lift() + 'px');
     document.body.classList.toggle('viewing', !!(ready && myPid() && isViewing()));
+    document.body.classList.toggle('nosync', !!(ready && sync !== 'ok'));
+  }
+  const syncLabel = () => (sync === 'ok' ? T('Verbunden', 'Connected') : sync === 'readonly' ? T('Nur lesen', 'Read only') : T('Nur dieses Gerät', 'This device only'));
+  function syncBannerHtml() {
+    if (!ready || sync === 'ok') return '';
+    return `<button class="sync-banner ${sync}" data-key="sb" data-a="open-sync">${ICON.warn}<span>${sync === 'local' ? T('Nicht verbunden · nur dieses Gerät', 'Not connected · this device only') : T('Nur lesen · wird nicht gespeichert', 'Read only · not saved')}</span><span class="vb-back">${T('Warum?', 'Why?')}</span></button>`;
   }
   function renderSheet() {
     const el = $('sheet'), open = !!(ready && ui.sheet && myPid());
@@ -1274,6 +1435,7 @@
     render();
   }
   async function doRegister() {
+    if (!canWrite()) return blocked();
     const name = ($('reg-name') || {}).value ? $('reg-name').value.trim() : '', pw = ($('reg-pass') || {}).value || '', pw2 = ($('reg-pass2') || {}).value || '';
     const err = (m) => { ui.loginErr = m; render(); };
     if (!name) return err(T('Bitte gib einen Namen ein.', 'Please enter a name.'));
@@ -1289,6 +1451,7 @@
     render();
   }
   async function savePassword() {
+    if (!canWrite()) return blocked();
     const acc = account(), o = ($('pw-old') || {}).value || '', n = ($('pw-new') || {}).value || '', n2 = ($('pw-new2') || {}).value || '';
     ui.pwOk = '';
     if (!acc) return;
@@ -1304,6 +1467,26 @@
     reload: () => location.reload(),
     tab: (el) => { const k = ['owe', 'use', 'smoke', 'notes'].includes(el.dataset.k) ? el.dataset.k : 'start'; ui.swiped = null; if (k === 'start' && ui.tab === 'start') ui.person = null; ui.tab = k; render(); scrollTop(); },
     'pay-part': (el) => payPart(el.dataset.dr, el.dataset.cr),
+    'open-sync': () => openSettings('sync'),
+    'sync-now': () => refreshNow('manual'),
+    'upload-local': () => {
+      const o = localOffer;
+      if (!o || !canWrite()) return;
+      o.entries.forEach((e) => putEntry(e));
+      o.notes.forEach((n) => { notes.set(n.id, n); saveNote(n.id); });
+      Object.keys(o.tracks).forEach((aid) => patchTrack(aid, o.tracks[aid]));
+      ls.del(LOCAL);
+      localOffer = false; ui.uploadSure = false;
+      render();
+      showToast(o.count === 1 ? T('1 Eintrag hochgeladen. Jetzt sehen ihn alle.', '1 entry uploaded. Now everyone can see it.') : T(`${o.count} Einträge hochgeladen. Jetzt sehen sie alle.`, `${o.count} entries uploaded. Now everyone can see them.`));
+    },
+    'upload-drop': () => {
+      clearTimeout(resetTimer);
+      if (!ui.uploadSure) { ui.uploadSure = true; render(); resetTimer = setTimeout(() => { ui.uploadSure = false; render(); }, 3000); return; }
+      ls.del(LOCAL);
+      localOffer = false; ui.uploadSure = false;
+      render();
+    },
     'reset-all': () => {
       if (!isAdmin()) return;
       clearTimeout(resetTimer);
@@ -1487,7 +1670,7 @@
     'add-todo': addTodo,
     settle: (el) => settle(el.dataset.k),
     undo: () => { const f = toastUndo; hideToast(); if (f) f(); },
-    'news-ok': () => { const acc = account(), shown = visibleNews(acc).map((n) => n.id); if (acc && shown.length) patchMeta({ accounts: { [acc.id]: { seen: [...new Set([...(acc.seen || []), ...shown])] } } }); },
+    'news-ok': () => { if (!canWrite()) { ui.newsHidden = true; render(); return; } const acc = account(), shown = visibleNews(acc).map((n) => n.id); if (acc && shown.length) patchMeta({ accounts: { [acc.id]: { seen: [...new Set([...(acc.seen || []), ...shown])] } } }); },
     'photo-pick': () => photoInput.click(),
     'photo-clear': () => {
       clearTimeout(photoTimer);
@@ -1499,7 +1682,7 @@
       lang = el.dataset.k === 'en' ? 'en' : 'de';
       ls.set(LKEY, lang); document.documentElement.lang = lang;
       const acc = account();
-      if (acc) patchMeta({ accounts: { [acc.id]: { lang } } }); else render();
+      if (acc && canWrite()) patchMeta({ accounts: { [acc.id]: { lang } } }); else { if (acc) ui.langLocal = true; render(); } // ohne Schreibrecht nur auf diesem Gerät
     },
     clock: (el) => { const acc = account(); if (acc) patchMeta({ accounts: { [acc.id]: { clock: el.dataset.k === '12' ? '12' : '24' } } }); },
     lift: (el) => setLift(lift() + Number(el.dataset.d)),
@@ -1526,10 +1709,20 @@
     const id = inp.dataset.qty, g = meta && giftList().find((x) => x.id === id), row = inp.closest('[data-g]');
     if (g && row) row.querySelectorAll('.act small').forEach((s) => { s.textContent = money(amountOf(ui.qty[id] || 1, g.price)); });
   }
+  // Aktionen, die etwas speichern: ohne Schreibrecht gleich mit Hinweis abbrechen statt etwas vorzutäuschen
+  const WRITES = new Set(['buy', 'loan', 'add-money', 'add-todo', 'settle', 'pay-part', 'photo-pick', 'photo-clear', 'clock', 'lift', 'pw-save', 'gift-count', 'emoji-pick', 'feat',
+    'smoke-add', 'smoke-undo', 'smoke-goal', 'smoke-taper', 'smoke-step', 'smoke-every', 'smoke-min', 'smoke-size', 'use-goal', 'use-taper', 'use-step', 'use-every', 'use-min',
+    'consume', 'stock-add', 'use-del', 'reset-all', 'note-new', 'note-del', 'note-swipe-del', 'note-share', 'reg-submit', 'undo', 'upload-local']);
   document.addEventListener('click', (e) => {
     const el = e.target.closest('[data-a]');
-    if (el && actions[el.dataset.a]) actions[el.dataset.a](el, e);
+    if (!el || !actions[el.dataset.a]) return;
+    if (!canWrite() && WRITES.has(el.dataset.a)) { blocked(); return; }
+    actions[el.dataset.a](el, e);
   });
+  // Zurück in die App: gleich aktualisieren (die Live-Verbindung braucht sonst bis zu 30 Sekunden)
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') refreshNow(); });
+  window.addEventListener('focus', () => refreshNow());
+  window.addEventListener('pageshow', () => refreshNow());
   document.addEventListener('input', (e) => {
     const t = e.target;
     if (t.id === 'money-in' || t.id === 'todo-in' || t.id === 'reg-name') drafts[t.id] = t.value;
@@ -1558,7 +1751,7 @@
     if (t.dataset && t.dataset.qty) { const n = parseQty(t.value); ui.qty[t.dataset.qty] = Number.isFinite(n) ? n : (ui.qty[t.dataset.qty] || 1); t.value = fmtQty(ui.qty[t.dataset.qty]); showAmounts(t); return; }
     if (t.dataset && t.dataset.uqty) { const n = parseQty(t.value); ui.useQty[t.dataset.uqty] = Number.isFinite(n) ? n : (ui.useQty[t.dataset.uqty] || 1); t.value = fmtQty(ui.useQty[t.dataset.uqty]); return; }
     if (t.id === 'smoke-price') { const c = t.value.trim() ? parseCents(t.value) : 0; if (Number.isFinite(c)) setSmoke(() => ({ pack: { price: c } })); else renderSheet(); return; }
-    if (t.id === 'me-name') { const v = t.value.trim().slice(0, 24); if (v && v !== meta.people[me].name) patchMeta({ people: { [me]: { name: v } } }); else t.value = meta.people[me].name; return; }
+    if (t.id === 'me-name') { const v = t.value.trim().slice(0, 24); if (!(v && v !== meta.people[me].name && patchMeta({ people: { [me]: { name: v } } }) !== false)) t.value = meta.people[me].name; return; }
     if (t.id === 'lift-px') { setLift(parseInt(t.value, 10)); return; }
     if (t.dataset && t.dataset.gname) { setGifts(giftList().map((g) => (g.id === t.dataset.gname ? Object.assign({}, g, { name: t.value.trim().slice(0, 24) }) : g))); renderSheet(); return; }
     if (t.dataset && t.dataset.gprice) {
@@ -1569,12 +1762,13 @@
     }
     if (t.dataset && t.dataset.myname) { // eigener Name, nur für dieses Konto
       const acc = account();
-      if (acc) patchMeta({ accounts: { [acc.id]: { names: { [t.dataset.myname]: t.value.trim().slice(0, 24) } } } });
+      if (acc && patchMeta({ accounts: { [acc.id]: { names: { [t.dataset.myname]: t.value.trim().slice(0, 24) } } } }) === false) t.value = (acc.names || {})[t.dataset.myname] || '';
     }
   });
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Enter') return;
     const t = e.target, id = t.id;
+    if ((id === 'money-in' || id === 'todo-in' || (t.dataset && t.dataset.part)) && !canWrite()) { e.preventDefault(); blocked(); return; }
     if (id === 'money-in') { e.preventDefault(); addMoney(); }
     else if (id === 'todo-in') { e.preventDefault(); addTodo(); }
     else if (id === 'login-pass') { e.preventDefault(); doLogin(); }
