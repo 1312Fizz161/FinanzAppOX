@@ -27,6 +27,7 @@
   const SKEY = 'finanzappox.session'; // dieselbe Anmeldung wie in der bisherigen App (die Konten werden übernommen)
   const LKEY = 'finanzappox.lang';
   const LOCAL = 'ge.local'; // Ablage im Browser, wenn kein Online-Speicher da ist
+  const PREFS = 'ge.prefs'; // Einstellungen je Konto, bis sie sicher im Konto stehen (mit Zeitpunkt der Änderung)
   const OLD_LOCAL = 'finanzappox.v1'; // bisheriger Stand im Browser
   const META = 'ge/meta', ENTRIES = 'ge_entries', OLD = 'app/state', TRACK = 'ge_track', NOTES = 'ge_notes';
   const VERSION = '0.5'; // wird unter dem Datum („V. 0.5“) und in den Einstellungen angezeigt
@@ -40,6 +41,7 @@
     { id: 'umzug', when: (a) => a.mig, de: 'Aus der alten App übernommen: Konten, Namen, Notizen, offene Schulden und Kontostände, Vorrat und Zigaretten. Unter Einstellungen › Funktionen schaltest du Reiter ein und aus.', en: 'Carried over from the old app: accounts, names, notes, open debts and balances, stock and cigarettes. Under Settings › Features you can switch tabs on and off.' },
     { id: 'notizen', de: 'Neu in den Einstellungen unter „Funktionen“: Notizen. Schreib Notizen und teile sie, wenn du willst, mit anderen.', en: 'New in Settings under “Features”: Notes. Write notes and share them with others if you like.' },
     { id: 'sync', de: 'Neu: Ist ein Handy nicht verbunden oder darf es nur lesen, steht das jetzt ganz oben, und es wird nichts mehr nur scheinbar gespeichert. Unter Einstellungen › Synchronisierung steht, was hilft. Beim Öffnen der App wird sofort aktualisiert, und auf der Startseite steht jetzt auch, was du jemandem schuldest.', en: 'New: if a phone is not connected or may only read, the very top now says so, and nothing looks saved when it isn’t. Settings › Sync says what helps. The app refreshes as soon as you open it, and the start page now also shows what you owe someone.' },
+    { id: 'prefs', de: 'Neu: Alle Einstellungen gehören zu deinem Konto: Sprache, Uhr, Menü-Höhe, Funktionen wie Notizen, eigene Namen, Ziele und mehr. Sie gelten auf jedem Handy, auf dem du dich anmeldest. Kann ein Handy gerade nicht speichern, merkt es sie sich und überträgt sie später.', en: 'New: all settings belong to your account: language, clock, menu height, features like notes, your own names, goals and more. They apply on every phone you sign in on. If a phone can’t save right now, it remembers them and transfers them later.' },
     { id: 'reset', admin: true, de: 'Neu für Admins: In den Einstellungen über „Abmelden“ steht „Alles zurücksetzen“ (zweimal tippen). Es löscht alle Käufe, Leihen, Geld, offenen Sachen und Zähler. Namen, Konten, Notizen und Einstellungen bleiben.', en: 'New for admins: “Reset everything” is in Settings above “Log out” (tap twice). It deletes all purchases, loans, money, open items and counters. Names, accounts, notes and settings stay.' },
     { id: 'view-as-0.8', admin: true, de: 'Neu für Admins: Ganz oben in den Einstellungen steht „Anmelden als“. Ein Tipp auf ein Konto, und du bist sofort dort angemeldet und bleibst Admin. Oben siehst du, als wer du die App gerade siehst; ein Tipp darauf bringt dich zurück.', en: 'New for admins: “Sign in as” is at the very top of Settings. Tap an account and you are signed in there right away, and you stay admin. The bar at the top shows whose app you are seeing; tap it to come back.' }
   ];
@@ -130,11 +132,13 @@
   let ready = false, mode = 'local', failMsg = '';
   // Verbindung: 'ok' = gemeinsamer Speicher mit Schreibrecht, 'readonly' = nur lesen, 'local' = nur dieses Gerät
   let sync = 'ok', localOffer = null, lastRefresh = 0, gen = 0;
+  let prefStore = null, heldNoted = false, prefRetry = null;
+  const sentPrefs = {}; // schon abgeschickte Einstellungen (Konto|Einstellung → Zeitpunkt)
   let preview = false; // Übernahme ging nicht (z. B. nur lesen): der bisherige Stand wird nur angezeigt, bis ihn jemand übernimmt
   const firstSnaps = { entries: false, notes: false, tracks: false };
   let db = null, metaRef = null, col = null, cloudUid = null, migrating = false;
   const drafts = {}; // Eingaben, die beim Neuzeichnen erhalten bleiben
-  const ui = { tab: 'start', person: null, sheet: null, qty: {}, anim: null, pwOpen: false, pwErr: '', pwOk: '', photoSure: false, loginPick: null, loginMode: 'login', loginErr: '', slow: false, page: 'main', adminOpen: false, adminErr: '', picker: null, pickGroup: 0, useQty: {}, note: null, newNote: null, noteDelSure: false, swiped: null, resetSure: false, uploadSure: false, newsHidden: false };
+  const ui = { tab: 'start', person: null, sheet: null, qty: {}, anim: null, pwOpen: false, pwErr: '', pwOk: '', photoSure: false, loginPick: null, loginMode: 'login', loginErr: '', slow: false, page: 'main', adminOpen: false, adminErr: '', picker: null, pickGroup: 0, useQty: {}, note: null, newNote: null, noteDelSure: false, swiped: null, resetSure: false, uploadSure: false };
 
   // Eigenes Konto der Anmeldung; im Admin-Modus kann man die App wie ein anderes Konto sehen („Anmelden als“, wie bisher)
   const realAccount = () => (session && meta && meta.accounts[session.accountId] ? Object.assign({ id: session.accountId }, meta.accounts[session.accountId]) : null);
@@ -269,7 +273,7 @@
       const a = obj(A[id]);
       if (!a.salt || !a.hash || !a.personId) return;
       const l = Number(a.lift);
-      m.accounts[id] = { user: String(a.user || ''), personId: String(a.personId), salt: String(a.salt), hash: String(a.hash), lang: a.lang === 'en' ? 'en' : 'de', clock: a.clock === '12' ? '12' : '24', lift: a.lift != null && Number.isFinite(l) ? Math.max(LIFT_MIN, Math.min(LIFT_MAX, Math.round(l))) : LIFT_DEFAULT, seen: Array.isArray(a.seen) ? a.seen.map(String) : [], names: {}, feat: { use: !!obj(a.feat).use, smoke: !!obj(a.feat).smoke, notes: !!obj(a.feat).notes }, mig: !!a.mig };
+      m.accounts[id] = { user: String(a.user || ''), personId: String(a.personId), salt: String(a.salt), hash: String(a.hash), lang: a.lang === 'en' ? 'en' : 'de', clock: a.clock === '12' ? '12' : '24', lift: a.lift != null && Number.isFinite(l) ? Math.max(LIFT_MIN, Math.min(LIFT_MAX, Math.round(l))) : LIFT_DEFAULT, seen: Array.isArray(a.seen) ? a.seen.map(String) : [], names: {}, feat: { use: !!obj(a.feat).use, smoke: !!obj(a.feat).smoke, notes: !!obj(a.feat).notes }, mig: !!a.mig, pts: numMap(a.pts) };
       const N = obj(a.names); // eigene Namen; leer heißt: Name vom Admin
       Object.keys(N).forEach((k) => { const v = String(N[k] == null ? '' : N[k]).slice(0, 24); if (v.trim()) m.accounts[id].names[k] = v; });
     });
@@ -337,7 +341,7 @@
   function normTrack(d) {
     const o = isObj(d) ? d : {}, S = isObj(o.smoke) ? o.smoke : {}, U = isObj(o.use) ? o.use : {};
     const SD = isObj(S.days) ? S.days : {}, UD = isObj(U.days) ? U.days : {}, UG = isObj(U.goals) ? U.goals : {}, UA = isObj(U.add) ? U.add : {}, P = isObj(S.pack) ? S.pack : {};
-    const t = { smoke: { goal: clampNum(S.goal, 0, 200, 10), taper: normTaper(S.taper), pack: { price: Math.max(0, Math.round(Number(P.price) || 0)), size: Math.round(clampNum(P.size, 1, 100, 20)) }, days: {} }, use: { goals: {}, add: {}, days: {} } };
+    const t = { smoke: { goal: clampNum(S.goal, 0, 200, 10), taper: normTaper(S.taper), pack: { price: Math.max(0, Math.round(Number(P.price) || 0)), size: Math.round(clampNum(P.size, 1, 100, 20)) }, days: {} }, use: { goals: {}, add: {}, days: {} }, pts: numMap(o.pts) };
     Object.keys(SD).forEach((k) => { if (DAY_RE.test(k) && Array.isArray(SD[k])) t.smoke.days[k] = SD[k].map(Number).filter((x) => x > 0).sort((a, b) => a - b); });
     Object.keys(UD).forEach((k) => { if (DAY_RE.test(k) && Array.isArray(UD[k])) t.use.days[k] = UD[k].filter((x) => isObj(x) && x.g && Number(x.q) > 0).map((x) => ({ g: String(x.g), q: qn(Number(x.q)), t: Number(x.t) || 0 })); });
     Object.keys(UG).forEach((g) => { const c = isObj(UG[g]) ? UG[g] : {}; t.use.goals[g] = { goal: c.goal == null ? null : clampNum(c.goal, 0, 99, null), taper: normTaper(c.taper) }; });
@@ -379,7 +383,7 @@
     const d = Math.floor(h / 24);
     return T(`Letzte vor ${d} ${d === 1 ? 'Tag' : 'Tagen'}`, `Last one ${d} ${d === 1 ? 'day' : 'days'} ago`);
   }
-  const visibleNews = (acc) => (isViewing() || !acc ? [] : ui.newsHidden ? [] : NEWS.filter((n) => !(acc.seen || []).includes(n.id) && (!n.admin || isAdmin()) && (!n.when || n.when(acc))));
+  const visibleNews = (acc) => (isViewing() || !acc ? [] : NEWS.filter((n) => !(acc.seen || []).includes(n.id) && (!n.admin || isAdmin()) && (!n.when || n.when(acc))));
 
   /* ---------- Anmeldung ---------- */
   function readSession() {
@@ -420,6 +424,9 @@
     const tr = mg ? mg.tracks : (isObj(saved.tracks) ? saved.tracks : {});
     Object.keys(tr).forEach((aid) => { tracks[aid] = normTrack(tr[aid]); });
     notes = new Map(((mg ? mg.notes : saved.notes) || []).map((n) => [n.id, normNote(n.id, n)]).filter(([, n]) => n));
+    meta = overlayMeta(meta, null, false); // Einstellungen, die dieses Handy für ein Konto gemerkt hat
+    Object.keys(tracks).forEach((aid) => { tracks[aid] = overlayTrack(aid, tracks[aid], null, false); });
+    overlayMissingTracks(new Set(Object.keys(tracks)));
     ready = true;
     persistLocal();
     render();
@@ -462,9 +469,10 @@
               }
             } catch (err) {
               // Übernahme ging nicht: den bisherigen Stand nur zum Ansehen zeigen (Schulden, Vorrat, Notizen)
-              meta = normalizeMeta(mg.meta); ready = true; preview = true;
+              meta = overlayMeta(normalizeMeta(mg.meta), null, false); ready = true; preview = true;
               entries = new Map(mg.entries.map((e) => [e.id, normEntry(e.id, e)]).filter(([, e]) => e));
-              tracks = {}; Object.keys(mg.tracks).forEach((aid) => { tracks[aid] = normTrack(mg.tracks[aid]); });
+              tracks = {}; Object.keys(mg.tracks).forEach((aid) => { tracks[aid] = overlayTrack(aid, normTrack(mg.tracks[aid]), null, false); });
+              overlayMissingTracks(new Set(Object.keys(tracks)));
               notes = new Map(mg.notes.map((n) => [n.id, normNote(n.id, n)]).filter(([, n]) => n));
               if (isRefusal(err)) sync = 'readonly';
               render();
@@ -482,12 +490,14 @@
   }
   function applyMeta(snap) {
     if (preview) { preview = false; setTimeout(() => refreshNow('force'), 0); } // inzwischen übernommen: richtige Daten laden
-    meta = normalizeMeta(metaPending ? deepMerge(snap.data(), metaPending) : snap.data());
+    const base = normalizeMeta(snap.data());
+    meta = overlayMeta(metaPending ? normalizeMeta(deepMerge(snap.data(), metaPending)) : base, base, !(snap.metadata && snap.metadata.hasPendingWrites));
     ready = true;
     if (session && !meta.accounts[session.accountId]) { session = null; saveSession(); }
     syncLang();
     checkLocalOffer();
     render();
+    flushPrefs();
   }
   function applyEntries(snap) { // eigene Schreibvorgänge, die noch laufen, bleiben sichtbar
     if (preview) return;
@@ -510,16 +520,21 @@
   }
   function applyTracks(snap, fromGet) {
     if (preview) return;
+    const ids = new Set();
     snap.docs.forEach((x) => {
       if (!x.exists) return;
+      ids.add(x.id);
       const q = trackQ[x.id];
       if (q && (q.full || (fromGet && q.busy))) return; // gleich wird ganz ersetzt oder ein Schreibvorgang läuft
-      tracks[x.id] = normTrack(q && q.pending ? deepMerge(x.data(), q.pending) : x.data());
+      const base = normTrack(x.data());
+      tracks[x.id] = overlayTrack(x.id, q && q.pending ? normTrack(deepMerge(x.data(), q.pending)) : base, base, !(x.metadata && x.metadata.hasPendingWrites));
       trackSeen[x.id] = true;
     });
+    overlayMissingTracks(ids);
     if (!(snap.metadata && snap.metadata.fromCache)) firstSnaps.tracks = true;
     checkLocalOffer();
     render();
+    flushPrefs();
   }
   // Sofort aktualisieren (beim Zurückkehren in die App und mit „Jetzt aktualisieren“): einmal alles lesen.
   // how: 'manual' = mit Rückmeldung, 'force' = still, aber ohne Wartezeit (nach einem Fehler), sonst höchstens alle 4 s
@@ -528,6 +543,7 @@
     if (mode !== 'cloud' || !db || !metaRef || !ready) { if (manual) showToast(T('Nicht verbunden.', 'Not connected.')); return; }
     if (!how && Date.now() - lastRefresh < 4000) return;
     lastRefresh = Date.now();
+    if (how !== 'force') clearSent(); // guter Zeitpunkt, gemerkte Einstellungen nochmal zu schicken
     const g = gen;
     try {
       const [m, e, t, n] = await Promise.all([metaRef.get(), col.get(), db.collection(TRACK).get(), db.collection(NOTES).get()]);
@@ -578,25 +594,26 @@
   // Antwortet der Speicher gerade nicht, einmal kurz später nochmal versuchen
   const tryTwice = (fn) => Promise.resolve().then(fn).catch((err) => (isRefusal(err) || (err && err.code === 'quota_exceeded') ? Promise.reject(err) : new Promise((r) => setTimeout(r, 400 + Math.random() * 600)).then(fn)));
   // Immer nur ein Schreibvorgang je Dokument: Änderungen, die währenddessen kommen, werden gesammelt und danach in einem Rutsch geschrieben
-  let metaPending = null, metaBusy = false;
+  let metaPending = null, metaBusy = false, metaPrefOnly = true;
   async function flushMeta() {
     let failed = false;
     metaBusy = true;
     while (metaPending) {
-      const p = metaPending;
-      metaPending = null;
-      try { await tryTwice(() => metaRef.update(Object.assign({}, p, { ts: Date.now() }))); } catch (err) { writeFailed(err); metaPending = null; failed = true; }
+      const p = metaPending, pref = metaPrefOnly;
+      metaPending = null; metaPrefOnly = true;
+      try { await tryTwice(() => metaRef.update(Object.assign({}, p, { ts: Date.now() }))); } catch (err) { if (pref) prefFailed(err); else writeFailed(err); metaPending = null; metaPrefOnly = true; failed = true; }
     }
     metaBusy = false;
     if (failed) refreshNow('force'); // zurück auf den gespeicherten Stand
   }
-  function patchMeta(patch) {
+  function patchMeta(patch, pref) {
     if (!canWrite()) { blocked(); render(); return false; }
     gen++;
     meta = normalizeMeta(deepMerge(meta, patch));
     meta.ts = Date.now();
-    if (mode === 'cloud') { metaPending = metaPending ? deepMerge(metaPending, patch) : patch; if (!metaBusy) flushMeta(); } else persistLocal();
+    if (mode === 'cloud') { metaPending = metaPending ? deepMerge(metaPending, patch) : patch; metaPrefOnly = metaPrefOnly && !!pref; if (!metaBusy) flushMeta(); } else persistLocal();
     render();
+    return true;
   }
   const chains = {};
   const entryPend = new Map(); // Einträge mit laufenden Schreibvorgängen (Anzahl)
@@ -629,13 +646,14 @@
     return true;
   }
   // Zähler schreiben: wie bei ge/meta immer nur ein Schreibvorgang je Dokument
-  function patchTrack(aid, patch) {
+  function patchTrack(aid, patch, pref) {
     if (!canWrite()) { blocked(); render(); return false; }
     gen++;
     tracks[aid] = normTrack(deepMerge(trackOf(aid), patch));
     if (mode === 'cloud') {
       const q = trackQ[aid] || (trackQ[aid] = { pending: null, busy: false });
       q.pending = q.pending ? deepMerge(q.pending, patch) : patch;
+      q.pref = q.pref !== false && !!pref;
       if (!q.busy) flushTrack(aid);
     } else persistLocal();
     render();
@@ -644,12 +662,12 @@
     const q = trackQ[aid], ref = db.doc(TRACK + '/' + aid);
     q.busy = true;
     while (q.pending || q.full) {
-      const full = q.full || !trackSeen[aid], p = q.pending;
-      q.pending = null; q.full = false;
+      const full = q.full || !trackSeen[aid], p = q.pending, pref = q.pref !== false && !q.full;
+      q.pending = null; q.full = false; q.pref = true;
       try {
         if (full) { await tryTwice(() => ref.set(Object.assign({ acc: aid }, trackOf(aid)))); trackSeen[aid] = true; }
         else await tryTwice(() => ref.update(p));
-      } catch (err) { writeFailed(err); q.pending = null; q.full = false; q.failed = true; }
+      } catch (err) { if (pref) prefFailed(err); else writeFailed(err); q.pending = null; q.full = false; q.pref = true; q.failed = true; }
     }
     q.busy = false;
     if (q.failed) { q.failed = false; refreshNow('force'); }
@@ -658,11 +676,159 @@
   function replaceTrack(aid, data) {
     if (!canWrite()) return blocked();
     gen++;
-    tracks[aid] = normTrack(data);
+    tracks[aid] = normTrack(data && data.pts ? data : Object.assign({}, data, { pts: trackOf(aid).pts })); // Zeitpunkte der Einstellungen bleiben
     if (mode !== 'cloud') { persistLocal(); return; }
     const q = trackQ[aid] || (trackQ[aid] = { pending: null, busy: false });
-    q.pending = null; q.full = true;
+    q.pending = null; q.full = true; q.pref = false;
     if (!q.busy) flushTrack(aid);
+  }
+
+  /* ---------- Einstellungen: gehören zum Konto und werden immer gespeichert ---------- */
+  // Jede Einstellung wird zuerst für ihr Konto auf dem Handy gemerkt (mit Zeitpunkt) und dann mit diesem Zeitpunkt
+  // ins Konto geschrieben. Erst wenn der Speicher sie bestätigt, wird sie auf dem Handy vergessen. Kann das Handy gerade
+  // nicht speichern (nicht verbunden, nur lesen, keine Verbindung), gilt sie hier trotzdem und wird übertragen, sobald
+  // es geht. Wurde dieselbe Einstellung inzwischen woanders neuer gespeichert, gilt die neuere.
+  // Einstellungen: lang, clock, lift, seen, feat_<use|smoke|notes>, names_<Geschenk>, name, photo (Person des Kontos),
+  // smoke (Ziel und Senken), pack (Schachtel), use_<Geschenk> (Ziel und Senken beim Konsumieren)
+  function numMap(o) { const r = {}; if (o && typeof o === 'object' && !Array.isArray(o)) Object.keys(o).forEach((k) => { const n = Number(o[k]); if (n > 0) r[k] = n; }); return r; }
+  const prefs = () => {
+    if (!prefStore) { try { const o = JSON.parse(ls.get(PREFS) || 'null'); prefStore = isObj(o) ? o : {}; } catch { prefStore = {}; } }
+    return prefStore;
+  };
+  function savePrefs() {
+    const st = prefs();
+    Object.keys(st).forEach((aid) => { if (!isObj(st[aid]) || !Object.keys(st[aid]).length) delete st[aid]; });
+    if (Object.keys(st).length) ls.set(PREFS, JSON.stringify(st)); else ls.del(PREFS);
+  }
+  const clearSent = () => Object.keys(sentPrefs).forEach((k) => { delete sentPrefs[k]; });
+  const prefDoc = (u) => (u === 'smoke' || u === 'pack' || u.startsWith('use_') ? 't' : 'm'); // Zähler-Dokument oder ge/meta
+  const heldCount = (aid) => Object.keys(prefs()[aid] || {}).length;
+  // Was eine Einstellung im gespeicherten Stand ändert
+  function prefPatch(m, aid, u, v) {
+    const pid = m && m.accounts[aid] ? m.accounts[aid].personId : null;
+    if (u === 'name' || u === 'photo') return pid ? { people: { [pid]: { [u]: String(v || '') } } } : null;
+    if (u === 'lang' || u === 'clock' || u === 'lift' || u === 'seen') return { accounts: { [aid]: { [u]: v } } };
+    if (u.startsWith('feat_')) return { accounts: { [aid]: { feat: { [u.slice(5)]: !!v } } } };
+    if (u.startsWith('names_')) return { accounts: { [aid]: { names: { [u.slice(6)]: String(v || '') } } } };
+    if (u === 'smoke') return isObj(v) ? { smoke: { goal: v.goal, taper: v.taper } } : null;
+    if (u === 'pack') return isObj(v) ? { smoke: { pack: v } } : null;
+    if (u.startsWith('use_')) return isObj(v) ? { use: { goals: { [u.slice(4)]: v } } } : null;
+    return null;
+  }
+  const withSeen = (a, v) => [...new Set([...((a && a.seen) || []), ...(Array.isArray(v) ? v : [])])];
+  // Einstellungen eines Kontos ändern, z. B. setPrefs({ lang: 'en' }); ohne Konto-Angabe das angezeigte Konto
+  function setPrefs(changes, aidArg) {
+    const aid = aidArg || (account() || {}).id, units = Object.keys(changes || {});
+    if (!aid || !meta || !meta.accounts[aid] || !units.length) return false;
+    const now = Date.now(), st = prefs(), mine = st[aid] || (st[aid] = {});
+    units.forEach((u) => { mine[u] = { v: changes[u], t: now }; });
+    savePrefs();
+    gen++;
+    const direct = mode === 'cloud' && sync === 'ok' && !preview;
+    let m = null, t = null;
+    const mp = {}, tp = {};
+    units.forEach((u) => {
+      const pt = prefPatch(meta, aid, u, changes[u]);
+      if (!pt) return;
+      if (prefDoc(u) === 't') { t = deepMerge(t || {}, pt); tp[u] = now; } else { m = deepMerge(m || {}, pt); mp[u] = now; }
+      if (direct) sentPrefs[aid + '|' + u] = now;
+    });
+    if (direct) { // gleich ins Konto, mit dem Zeitpunkt der Änderung
+      if (m) patchMeta(deepMerge(m, { accounts: { [aid]: { pts: mp } } }), true);
+      if (t) patchTrack(aid, deepMerge(t, { pts: tp }), true);
+      return true;
+    }
+    // Nicht verbunden oder nur lesen: gilt hier sofort und wird übertragen, sobald es geht
+    if (mode === 'local') { if (m) patchMeta(m, true); if (t) patchTrack(aid, t, true); }
+    else {
+      if (m) meta = normalizeMeta(deepMerge(meta, m));
+      if (t) tracks[aid] = normTrack(deepMerge(trackOf(aid), t));
+      syncLang();
+      render();
+    }
+    noteHeld();
+    return true;
+  }
+  function noteHeld() {
+    if (heldNoted) return;
+    heldNoted = true;
+    setTimeout(() => showToast(sync === 'local'
+      ? T('Für dein Konto auf diesem Handy gespeichert. Es wird übertragen, sobald das Handy verbunden ist.', 'Saved for your account on this phone. It will be transferred once the phone is connected.')
+      : T('Für dein Konto auf diesem Handy gespeichert. Es wird übertragen, sobald dieses Handy speichern darf.', 'Saved for your account on this phone. It will be transferred as soon as this phone may save.')), 60);
+  }
+  // Gemerkte Einstellungen über den Stand legen (m: zum Anzeigen, base: bestätigter Stand aus dem Speicher oder null).
+  // Steht eine Einstellung dort schon so (oder neuer) und ist das bestätigt, wird sie auf dem Handy vergessen.
+  function overlayMeta(m, base, confirmed) {
+    const st = prefs();
+    let out = m, drop = false;
+    Object.keys(st).forEach((aid) => {
+      if (!out.accounts[aid]) return;
+      Object.keys(st[aid]).forEach((u) => {
+        if (prefDoc(u) !== 'm') return;
+        const h = st[aid][u], saved = base && base.accounts[aid] ? (base.accounts[aid].pts[u] || 0) : 0;
+        if (saved >= h.t) { if (confirmed) { delete st[aid][u]; drop = true; } return; }
+        if ((out.accounts[aid].pts[u] || 0) >= h.t) return; // wird gerade gespeichert und steht schon so da
+        const pt = prefPatch(out, aid, u, u === 'seen' ? withSeen(out.accounts[aid], h.v) : h.v);
+        if (pt) out = normalizeMeta(deepMerge(out, pt));
+      });
+    });
+    if (drop) savePrefs();
+    return out;
+  }
+  function overlayTrack(aid, t, base, confirmed) {
+    const mine = prefs()[aid];
+    if (!mine) return t;
+    let out = t, drop = false;
+    Object.keys(mine).forEach((u) => {
+      if (prefDoc(u) !== 't') return;
+      const h = mine[u], saved = base ? (base.pts[u] || 0) : 0;
+      if (saved >= h.t) { if (confirmed) { delete mine[u]; drop = true; } return; }
+      if ((out.pts[u] || 0) >= h.t) return;
+      const pt = prefPatch(meta, aid, u, h.v);
+      if (pt) out = normTrack(deepMerge(out, pt));
+    });
+    if (drop) savePrefs();
+    return out;
+  }
+  // Konten mit gemerkten Ziel-Einstellungen, die noch kein Zähler-Dokument haben
+  function overlayMissingTracks(have) {
+    const st = prefs();
+    Object.keys(st).forEach((aid) => {
+      if (have.has(aid) || !Object.keys(st[aid]).some((u) => prefDoc(u) === 't')) return;
+      tracks[aid] = overlayTrack(aid, tracks[aid] || normTrack(null), null, false);
+    });
+  }
+  // Gemerkte Einstellungen ins Konto übertragen, sobald dieses Handy speichern darf
+  function flushPrefs() {
+    if (mode !== 'cloud' || sync !== 'ok' || preview || !ready || !meta || !firstSnaps.tracks) return;
+    const st = prefs();
+    let sent = 0;
+    Object.keys(st).forEach((aid) => {
+      const a = meta.accounts[aid];
+      if (!a) return;
+      let m = null, t = null;
+      const mp = {}, tp = {};
+      Object.keys(st[aid]).forEach((u) => {
+        const h = st[aid][u], key = aid + '|' + u, doc = prefDoc(u);
+        if (sentPrefs[key] === h.t) return; // ist schon unterwegs
+        if (((doc === 't' ? trackOf(aid).pts : a.pts)[u] || 0) >= h.t) return; // steht schon so (oder neuer) im Konto
+        const pt = prefPatch(meta, aid, u, u === 'seen' ? withSeen(a, h.v) : h.v);
+        if (!pt) return;
+        if (doc === 't') { t = deepMerge(t || {}, pt); tp[u] = h.t; } else { m = deepMerge(m || {}, pt); mp[u] = h.t; }
+        sentPrefs[key] = h.t; sent++;
+      });
+      if (m) patchMeta(deepMerge(m, { accounts: { [aid]: { pts: mp } } }), true);
+      if (t) patchTrack(aid, deepMerge(t, { pts: tp }), true);
+    });
+    if (sent) showToast(T('Deine Einstellungen sind jetzt im Konto gespeichert.', 'Your settings are now saved in your account.'));
+  }
+  // Einstellung konnte gerade nicht ins Konto: sie bleibt auf dem Handy und wird bald nochmal geschickt
+  function prefFailed(err) {
+    if (isRefusal(err)) { writeFailed(err); noteHeld(); return; }
+    if (err && err.code === 'quota_exceeded') return writeFailed(err);
+    showToast(T('Gerade keine Verbindung. Die Einstellung ist auf diesem Handy gespeichert und wird übertragen, sobald es geht.', 'No connection right now. The setting is saved on this phone and will be transferred as soon as possible.'));
+    clearTimeout(prefRetry);
+    prefRetry = setTimeout(() => { prefRetry = null; clearSent(); flushPrefs(); }, 8000);
   }
   // Notizen: nach dem Tippen kurz warten, dann speichern; immer nur ein Schreibvorgang je Notiz
   const writeNote = (id, fn) => { gen++; notePend.add(id); noteChains[id] = (noteChains[id] || Promise.resolve()).then(() => tryTwice(fn)).catch((err) => { writeFailed(err); notePend.delete(id); refreshNow('force'); }).then(() => { if (!noteTimers[id]) notePend.delete(id); }); };
@@ -690,7 +856,7 @@
   }
   function syncLang() {
     const a = account();
-    if (a && a.lang !== lang && !ui.langLocal) { lang = a.lang; ls.set(LKEY, lang); document.documentElement.lang = lang; }
+    if (a && a.lang !== lang) { lang = a.lang; ls.set(LKEY, lang); document.documentElement.lang = lang; }
   }
 
   /* ---------- Darstellung ---------- */
@@ -1039,8 +1205,13 @@
       ? [T('Auf diesem Handy mit dem claude.ai-Konto anmelden, dem die App gehört, und neu laden.', 'On this phone, sign in with the claude.ai account that owns the app, and reload.'),
         T('Oder der Besitzer lädt dein claude.ai-Konto beim Teilen der App per E-Mail als Editor ein und schaltet das Teilen per Link aus. Solange die App auch per Link geteilt ist, dürfen eingeladene Konten nur lesen.', 'Or the owner invites your claude.ai account by email as an Editor when sharing the app, and turns off sharing by link. While the app is also shared by link, invited accounts can only view.')]
       : [T('In der Claude-App oder auf claude.ai anmelden.', 'Sign in in the Claude app or on claude.ai.'), T('Die App dort über deinen Link öffnen und neu laden.', 'Open the app there via your link and reload.'), T('Was auf diesem Gerät gespeichert ist, kannst du danach auf der Startseite hochladen.', 'Afterwards you can upload what is saved on this device from the start page.')];
+    const held = heldCount((account() || {}).id);
+    const heldTxt = !held ? '' : ok
+      ? (held === 1 ? T('1 Einstellung wird gerade ins Konto übertragen.', '1 setting is being transferred to your account.') : T(`${held} Einstellungen werden gerade ins Konto übertragen.`, `${held} settings are being transferred to your account.`))
+      : (held === 1 ? T('1 Einstellung ist auf diesem Handy für dein Konto gespeichert und wird übertragen, sobald es geht.', '1 setting is saved for your account on this phone and will be transferred as soon as possible.') : T(`${held} Einstellungen sind auf diesem Handy für dein Konto gespeichert und werden übertragen, sobald es geht.`, `${held} settings are saved for your account on this phone and will be transferred as soon as possible.`));
     return `
       <div class="sync-card ${sync}">${ok ? ICON.cloud : ICON.warn}<div><b>${title}</b><p>${esc(text)}</p></div></div>
+      ${heldTxt ? `<p class="hint held">${esc(heldTxt)}</p>` : ''}
       ${steps.length ? `<div class="sec">${T('So klappt es', 'How to fix it')}</div><ol class="sync-steps">${steps.map((x) => `<li>${esc(x)}</li>`).join('')}</ol>` : ''}
       <div class="group">${ok ? `<button class="row link" data-a="sync-now">${T('Jetzt aktualisieren', 'Refresh now')}</button>` : `<button class="row link" data-a="reload">${T('Neu laden', 'Reload')}</button>`}</div>`;
   }
@@ -1148,6 +1319,7 @@
       <div class="group"><button class="row link danger reset${ui.resetSure ? ' sure' : ''}" data-a="reset-all">${ui.resetSure ? T('Wirklich alles zurücksetzen? Nochmal tippen', 'Really reset everything? Tap again') : T('Alles zurücksetzen', 'Reset everything')}</button></div>
       <p class="hint">${T('Löscht alle Käufe, Leihen, Geld, offenen Sachen und Zähler für alle. Namen, Konten, Passwörter, Fotos, Geschenke, Notizen und Einstellungen bleiben.', 'Deletes all purchases, loans, money, open items and counters for everyone. Names, accounts, passwords, photos, gifts, notes and settings stay.')}</p>` : ''}
       <div class="group">${v ? `<button class="row link" data-a="view-end">${esc(T('Zurück zu', 'Back to') + ' ' + nameOf(realAccount().personId))}</button>` : `<button class="row link danger" data-a="logout">${T('Abmelden', 'Log out')}</button>`}</div>
+      <p class="hint center">${T('Alle Einstellungen gehören zu deinem Konto und gelten auf jedem Handy, auf dem du dich anmeldest.', 'All settings belong to your account and apply on every phone you sign in on.')}</p>
       <p class="ver">Version ${VERSION}</p>`;
   }
   function advHtml() {
@@ -1375,8 +1547,21 @@
   }
   // Zähler: Zigaretten und Konsumieren
   const todayKey = () => dayKey(Date.now());
-  function setSmoke(fn) { const acc = account(); if (acc) patchTrack(acc.id, { smoke: fn(trackOf(acc.id).smoke, todayKey()) }); }
-  function setUse(g, fn) { const acc = account(); if (acc && g) patchTrack(acc.id, { use: { goals: { [g]: fn(useCfg(trackOf(acc.id).use, g), todayKey()) } } }); }
+  // Ziele beim Zigaretten-Zählen und Konsumieren sind Einstellungen des Kontos
+  function setSmoke(fn) {
+    const acc = account();
+    if (!acc) return;
+    const part = fn(trackOf(acc.id).smoke, todayKey()) || {}, next = normTrack(deepMerge(trackOf(acc.id), { smoke: part })).smoke, ch = {};
+    if ('goal' in part || 'taper' in part) ch.smoke = { goal: next.goal, taper: next.taper };
+    if ('pack' in part) ch.pack = next.pack;
+    setPrefs(ch, acc.id);
+  }
+  function setUse(g, fn) {
+    const acc = account();
+    if (!acc || !g) return;
+    const part = fn(useCfg(trackOf(acc.id).use, g), todayKey()) || {};
+    setPrefs({ ['use_' + g]: normTrack(deepMerge(trackOf(acc.id), { use: { goals: { [g]: part } } })).use.goals[g] }, acc.id);
+  }
   // Beim Ändern ist das heutige Ziel der neue Startwert (sonst spränge das Ziel wieder hoch)
   const rebase = (cfg, k, taper) => ({ goal: goalOn(cfg, k), taper: Object.assign({ from: k }, taper) });
   const dropSmoke = (aid, k, ts) => patchTrack(aid, { smoke: { days: { [k]: (trackOf(aid).smoke.days[k] || []).filter((x) => x !== ts) } } });
@@ -1401,7 +1586,7 @@
   function setLift(v) {
     const acc = account();
     if (!acc || !Number.isFinite(v)) { renderSheet(); return; }
-    patchMeta({ accounts: { [acc.id]: { lift: Math.max(LIFT_MIN, Math.min(LIFT_MAX, Math.round(v))) } } });
+    setPrefs({ lift: Math.max(LIFT_MIN, Math.min(LIFT_MAX, Math.round(v))) });
   }
   // Nur der Admin ändert die Geschenke für alle
   function setGifts(list) { if (isAdmin()) patchMeta({ gifts: list.map((g) => ({ id: g.id, name: g.name, emoji: g.emoji, price: g.price })) }); }
@@ -1548,7 +1733,7 @@
       if (!acc) return;
       const k = ['smoke', 'notes'].includes(el.dataset.k) ? el.dataset.k : 'use', on = !feat()[k], name = k === 'smoke' ? T('Zigaretten zählen', 'Counting cigarettes') : k === 'notes' ? T('Notizen', 'Notes') : T('Konsumieren', 'Consume');
       if (!on && ui.tab === k) ui.tab = 'start';
-      patchMeta({ accounts: { [acc.id]: { feat: { [k]: on } } } });
+      setPrefs({ ['feat_' + k]: on });
       showToast(on ? T(`${name} ist an. Unten gibt es jetzt einen eigenen Reiter.`, `${name} is on. There is now a tab for it at the bottom.`) : T(`${name} ist aus.`, `${name} is off.`));
     },
     'open-feat': (el) => openSettings(el.dataset.k === 'smoke' ? 'smoke' : 'use'),
@@ -1670,21 +1855,20 @@
     'add-todo': addTodo,
     settle: (el) => settle(el.dataset.k),
     undo: () => { const f = toastUndo; hideToast(); if (f) f(); },
-    'news-ok': () => { if (!canWrite()) { ui.newsHidden = true; render(); return; } const acc = account(), shown = visibleNews(acc).map((n) => n.id); if (acc && shown.length) patchMeta({ accounts: { [acc.id]: { seen: [...new Set([...(acc.seen || []), ...shown])] } } }); },
+    'news-ok': () => { const acc = account(), shown = visibleNews(acc).map((n) => n.id); if (acc && shown.length) setPrefs({ seen: withSeen(acc, shown) }); },
     'photo-pick': () => photoInput.click(),
     'photo-clear': () => {
       clearTimeout(photoTimer);
       if (!ui.photoSure) { ui.photoSure = true; renderSheet(); photoTimer = setTimeout(() => { ui.photoSure = false; renderSheet(); }, 2000); return; }
       ui.photoSure = false;
-      patchMeta({ people: { [myPid()]: { photo: '' } } });
+      setPrefs({ photo: '' });
     },
     lang: (el) => {
       lang = el.dataset.k === 'en' ? 'en' : 'de';
       ls.set(LKEY, lang); document.documentElement.lang = lang;
-      const acc = account();
-      if (acc && canWrite()) patchMeta({ accounts: { [acc.id]: { lang } } }); else { if (acc) ui.langLocal = true; render(); } // ohne Schreibrecht nur auf diesem Gerät
+      if (!account() || !setPrefs({ lang })) render();
     },
-    clock: (el) => { const acc = account(); if (acc) patchMeta({ accounts: { [acc.id]: { clock: el.dataset.k === '12' ? '12' : '24' } } }); },
+    clock: (el) => { if (account()) setPrefs({ clock: el.dataset.k === '12' ? '12' : '24' }); },
     lift: (el) => setLift(lift() + Number(el.dataset.d)),
     'pw-toggle': () => { ui.pwOpen = !ui.pwOpen; ui.pwErr = ''; ui.pwOk = ''; renderSheet(); if (ui.pwOpen) { const i = $('pw-old'); if (i) i.focus(); } },
     'pw-save': savePassword,
@@ -1710,9 +1894,9 @@
     if (g && row) row.querySelectorAll('.act small').forEach((s) => { s.textContent = money(amountOf(ui.qty[id] || 1, g.price)); });
   }
   // Aktionen, die etwas speichern: ohne Schreibrecht gleich mit Hinweis abbrechen statt etwas vorzutäuschen
-  const WRITES = new Set(['buy', 'loan', 'add-money', 'add-todo', 'settle', 'pay-part', 'photo-pick', 'photo-clear', 'clock', 'lift', 'pw-save', 'gift-count', 'emoji-pick', 'feat',
-    'smoke-add', 'smoke-undo', 'smoke-goal', 'smoke-taper', 'smoke-step', 'smoke-every', 'smoke-min', 'smoke-size', 'use-goal', 'use-taper', 'use-step', 'use-every', 'use-min',
-    'consume', 'stock-add', 'use-del', 'reset-all', 'note-new', 'note-del', 'note-swipe-del', 'note-share', 'reg-submit', 'undo', 'upload-local']);
+  // (Einstellungen gehören nicht dazu: sie werden für das Konto gemerkt und übertragen, sobald es geht)
+  const WRITES = new Set(['buy', 'loan', 'add-money', 'add-todo', 'settle', 'pay-part', 'pw-save', 'gift-count', 'emoji-pick',
+    'smoke-add', 'smoke-undo', 'consume', 'stock-add', 'use-del', 'reset-all', 'note-new', 'note-del', 'note-swipe-del', 'note-share', 'reg-submit', 'undo', 'upload-local']);
   document.addEventListener('click', (e) => {
     const el = e.target.closest('[data-a]');
     if (!el || !actions[el.dataset.a]) return;
@@ -1751,7 +1935,7 @@
     if (t.dataset && t.dataset.qty) { const n = parseQty(t.value); ui.qty[t.dataset.qty] = Number.isFinite(n) ? n : (ui.qty[t.dataset.qty] || 1); t.value = fmtQty(ui.qty[t.dataset.qty]); showAmounts(t); return; }
     if (t.dataset && t.dataset.uqty) { const n = parseQty(t.value); ui.useQty[t.dataset.uqty] = Number.isFinite(n) ? n : (ui.useQty[t.dataset.uqty] || 1); t.value = fmtQty(ui.useQty[t.dataset.uqty]); return; }
     if (t.id === 'smoke-price') { const c = t.value.trim() ? parseCents(t.value) : 0; if (Number.isFinite(c)) setSmoke(() => ({ pack: { price: c } })); else renderSheet(); return; }
-    if (t.id === 'me-name') { const v = t.value.trim().slice(0, 24); if (!(v && v !== meta.people[me].name && patchMeta({ people: { [me]: { name: v } } }) !== false)) t.value = meta.people[me].name; return; }
+    if (t.id === 'me-name') { const v = t.value.trim().slice(0, 24); if (!(v && v !== meta.people[me].name && setPrefs({ name: v }))) t.value = meta.people[me].name; return; }
     if (t.id === 'lift-px') { setLift(parseInt(t.value, 10)); return; }
     if (t.dataset && t.dataset.gname) { setGifts(giftList().map((g) => (g.id === t.dataset.gname ? Object.assign({}, g, { name: t.value.trim().slice(0, 24) }) : g))); renderSheet(); return; }
     if (t.dataset && t.dataset.gprice) {
@@ -1762,7 +1946,7 @@
     }
     if (t.dataset && t.dataset.myname) { // eigener Name, nur für dieses Konto
       const acc = account();
-      if (acc && patchMeta({ accounts: { [acc.id]: { names: { [t.dataset.myname]: t.value.trim().slice(0, 24) } } } }) === false) t.value = (acc.names || {})[t.dataset.myname] || '';
+      if (acc && !setPrefs({ ['names_' + t.dataset.myname]: t.value.trim().slice(0, 24) })) t.value = (acc.names || {})[t.dataset.myname] || '';
     }
   });
   document.addEventListener('keydown', (e) => {
@@ -1796,7 +1980,7 @@
       c.width = c.height = S;
       c.getContext('2d').drawImage(img, (img.naturalWidth - m) / 2, (img.naturalHeight - m) / 2, m, m, 0, 0, S, S);
       URL.revokeObjectURL(src);
-      patchMeta({ people: { [me]: { photo: c.toDataURL('image/jpeg', 0.85) } } });
+      setPrefs({ photo: c.toDataURL('image/jpeg', 0.85) });
     };
     img.onerror = () => { URL.revokeObjectURL(src); showToast(T('Das Bild konnte nicht geladen werden.', 'The picture could not be loaded.')); };
     img.src = src;

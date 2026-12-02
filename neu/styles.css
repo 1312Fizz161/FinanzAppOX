@@ -537,3 +537,8 @@ body.nosync .view-banner { top: calc(var(--safe-t) + 40px); height: 40px; paddin
 .up-btns { display: flex; flex-wrap: wrap; gap: 8px; }
 .pill.up { background: var(--green); color: #0b2a14; }
 @media (max-width: 380px) { .sync-banner { gap: 6px; padding-left: 12px; padding-right: 12px; font-size: 13px; } }
+
+/* ---------- Einstellungen gehören zum Konto ---------- */
+.hint.center { margin: 18px 12px 0; text-align: center; }
+.hint.center + .ver { margin-top: 8px; }
+.hint.held { margin: 2px 6px 10px; }
