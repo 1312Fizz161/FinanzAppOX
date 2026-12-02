@@ -1,4 +1,4 @@
-/* Juna & Matti – neu aufgebaut (Version 0.5; 1.0 wird die Vollversion auf eigenem Server)
+/* Juna & Matti – Version 1.0
    Unten zwei Punkte:
    1. „Start“: Uhrzeit, Datum und die anderen Personen. Auf der Seite einer Person stehen die Geschenke
       (Plus/Minus, Kaufen, Leihen), das Geld, das sie dir schuldet, und eine Liste zum Abhaken.
@@ -30,7 +30,7 @@
   const PREFS = 'ge.prefs'; // Einstellungen je Konto, bis sie sicher im Konto stehen (mit Zeitpunkt der Änderung)
   const OLD_LOCAL = 'finanzappox.v1'; // bisheriger Stand im Browser
   const META = 'ge/meta', ENTRIES = 'ge_entries', OLD = 'app/state', TRACK = 'ge_track', NOTES = 'ge_notes';
-  const VERSION = '0.5'; // wird unter dem Datum („V. 0.5“) und in den Einstellungen angezeigt
+  const VERSION = '1.0'; // wird unter dem Datum („V. 1.0“) und in den Einstellungen angezeigt
   // Neuigkeiten: jede erscheint einmal je Konto auf der Startseite
   const NEWS = [
     { id: 'neu-0.6', de: 'Die App ist neu aufgebaut. Unten gibt es zwei Punkte: Hier unter „Start“ tippst du auf eine Person und trägst Geschenke, Geld und offene Sachen ein. Unter „Ich schulde“ siehst du, was du anderen noch schuldest.', en: 'The app has been rebuilt. There are two items at the bottom: here under “Home” tap a person to add gifts, money and open things. “I owe” shows what you still owe others.' },
@@ -42,6 +42,7 @@
     { id: 'notizen', de: 'Neu in den Einstellungen unter „Funktionen“: Notizen. Schreib Notizen und teile sie, wenn du willst, mit anderen.', en: 'New in Settings under “Features”: Notes. Write notes and share them with others if you like.' },
     { id: 'sync', de: 'Neu: Ist ein Handy nicht verbunden oder darf es nur lesen, steht das jetzt ganz oben, und es wird nichts mehr nur scheinbar gespeichert. Unter Einstellungen › Synchronisierung steht, was hilft. Beim Öffnen der App wird sofort aktualisiert, und auf der Startseite steht jetzt auch, was du jemandem schuldest.', en: 'New: if a phone is not connected or may only read, the very top now says so, and nothing looks saved when it isn’t. Settings › Sync says what helps. The app refreshes as soon as you open it, and the start page now also shows what you owe someone.' },
     { id: 'prefs', de: 'Neu: Alle Einstellungen gehören zu deinem Konto: Sprache, Uhr, Menü-Höhe, Funktionen wie Notizen, eigene Namen, Ziele und mehr. Sie gelten auf jedem Handy, auf dem du dich anmeldest. Kann ein Handy gerade nicht speichern, merkt es sie sich und überträgt sie später.', en: 'New: all settings belong to your account: language, clock, menu height, features like notes, your own names, goals and more. They apply on every phone you sign in on. If a phone can’t save right now, it remembers them and transfers them later.' },
+    { id: 'v1', de: 'Das ist jetzt Version 1.0. Neues App-Symbol: eine Kreditkarte. Damit es auf dem Home-Bildschirm erscheint, lösch das alte Symbol und füge die App in Safari über Teilen › „Zum Home-Bildschirm“ neu hinzu.', en: 'This is now version 1.0. New app icon: a credit card. To see it on your home screen, delete the old icon and add the app again in Safari via Share › “Add to Home Screen”.' },
     { id: 'reset', admin: true, de: 'Neu für Admins: In den Einstellungen über „Abmelden“ steht „Alles zurücksetzen“ (zweimal tippen). Es löscht alle Käufe, Leihen, Geld, offenen Sachen und Zähler. Namen, Konten, Notizen und Einstellungen bleiben.', en: 'New for admins: “Reset everything” is in Settings above “Log out” (tap twice). It deletes all purchases, loans, money, open items and counters. Names, accounts, notes and settings stay.' },
     { id: 'view-as-0.8', admin: true, de: 'Neu für Admins: Ganz oben in den Einstellungen steht „Anmelden als“. Ein Tipp auf ein Konto, und du bist sofort dort angemeldet und bleibst Admin. Oben siehst du, als wer du die App gerade siehst; ein Tipp darauf bringt dich zurück.', en: 'New for admins: “Sign in as” is at the very top of Settings. Tap an account and you are signed in there right away, and you stay admin. The bar at the top shows whose app you are seeing; tap it to come back.' }
   ];
@@ -191,7 +192,7 @@
       return { id: 'g' + (i + 1), name: String(it.name || '').slice(0, 24), emoji: typeof it.emoji === 'string' && it.emoji.trim() ? it.emoji.trim().slice(0, 16) : GIFT_EMOJI, price: Number.isFinite(pr) && pr >= 0 ? Math.round(pr * 100) : 1000 };
     }) : defaultCatalog([]);
     const olds = (Array.isArray(o.accounts) ? o.accounts : []).filter((a) => a && a.id && a.salt && a.hash && m.people[a.personId]);
-    const seen = NEWS.filter((n) => !n.admin && n.id !== 'neu-0.6' && n.id !== 'umzug').map((n) => n.id);
+    const seen = NEWS.filter((n) => !n.admin && !['neu-0.6', 'umzug', 'v1'].includes(n.id)).map((n) => n.id);
     olds.forEach((a) => {
       const names = {};
       Object.keys(isObj(a.names) ? a.names : {}).forEach((k) => { const v = String(a.names[k] || '').trim().slice(0, 24); if (gid[k] && v) names[gid[k]] = v; });
